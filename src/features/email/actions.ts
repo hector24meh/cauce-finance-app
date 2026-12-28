@@ -1,0 +1,106 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { requireUser } from "@/lib/auth/session";
+import { consumeRateLimit } from "@/lib/auth/rate-limit";
+import { isValidISODate } from "@/lib/dates";
+import { disconnectEmail, ingestRawEmail, registerFromEmail, setMessagesStatus, syncGmail } from "@/services/email-service";
+import { runAction } from "@/features/shared";
+import { type ActionResult, fail, fromZodError, ok } from "@/types/action";
+
+const id = z.string().cuid();
+const refresh = () => revalidatePath("/", "layout");
+
+const registerSchema = z.object({
+  messageId: id,
+  accountId: id,
+  categoryId: id,
+  description: z.string().trim().min(2).max(200),
+  amount: z.string().regex(/^\d{1,12}(\.\d{1,2})?$/).refine((v) => Number(v) > 0, "Monto no válido"),
+  date: z.string().refine(isValidISODate, "Fecha no válida"),
+  type: z.enum(["EXPENSE", "INCOME"]),
+});
+
+export async function registerEmailAction(input: unknown): Promise<ActionResult> {
+  return runAction("email.register", async () => {
+    const user = await requireUser();
+    const parsed = registerSchema.safeParse(input);
+    if (!parsed.success) return fromZodError(parsed.error);
+    await registerFromEmail(user.id, parsed.data);
+    refresh();
+    return ok(undefined, "Movimiento registrado como pendiente");
+  });
+}
+
+export async function registerManyEmailAction(input: unknown): Promise<ActionResult<{ count: number; failed: number }>> {
+  return runAction("email.register_many", async () => {
+    const user = await requireUser();
+    const parsed = z.array(registerSchema).min(1).max(200).safeParse(input);
+    if (!parsed.success) return fromZodError(parsed.error);
+    let count = 0;
+    let failed = 0;
+    for (const row of parsed.data) {
+      try {
+        await registerFromEmail(user.id, row);
+        count++;
+      } catch {
+        failed++;
+      }
+    }
+    refresh();
+    return ok({ count, failed }, `${count} movimiento(s) registrado(s)${failed ? `, ${failed} con error` : ""}`);
+  });
+}
+
+export async function setEmailStatusAction(ids: string[], status: "IGNORED" | "PENDING_REVIEW"): Promise<ActionResult> {
+  return runAction("email.status", async () => {
+    const user = await requireUser();
+    const parsed = z.object({ ids: z.array(id).min(1).max(200), status: z.enum(["IGNORED", "PENDING_REVIEW"]) }).safeParse({ ids, status });
+    if (!parsed.success) return fromZodError(parsed.error);
+    const n = await setMessagesStatus(user.id, parsed.data.ids, parsed.data.status);
+    refresh();
+    return ok(undefined, status === "IGNORED" ? `${n} notificación(es) ignorada(s)` : `${n} notificación(es) restaurada(s)`);
+  });
+}
+
+export async function syncEmailAction(connectionId: string): Promise<ActionResult> {
+  return runAction("email.sync", async () => {
+    const user = await requireUser();
+    const rl = await consumeRateLimit(`email-sync:${user.id}`, 10, 3600);
+    if (!rl.allowed) return fail("Demasiadas sincronizaciones; intenta más tarde.");
+    const c = await syncGmail(user.id, id.parse(connectionId), user.timezone);
+    refresh();
+    return ok(undefined, `${c.scanned} correo(s) revisado(s): ${c.created} movimiento(s) nuevo(s)`);
+  });
+}
+
+export async function disconnectEmailAction(connectionId: string): Promise<ActionResult> {
+  return runAction("email.disconnect", async () => {
+    const user = await requireUser();
+    await disconnectEmail(user.id, id.parse(connectionId));
+    refresh();
+    return ok(undefined, "Gmail desconectado y acceso revocado");
+  });
+}
+
+/** Correo pegado como texto (para proveedores sin conexión o pruebas rápidas). */
+export async function pasteEmailAction(input: unknown): Promise<ActionResult<{ status: string; reason?: string }>> {
+  return runAction("email.paste", async () => {
+    const user = await requireUser();
+    const parsed = z.object({
+      from: z.string().trim().email("Correo del remitente no válido").max(254),
+      subject: z.string().trim().max(300),
+      body: z.string().trim().min(10, "Pega el contenido del correo").max(20000),
+      receivedAt: z.string().refine(isValidISODate, "Fecha no válida"),
+    }).safeParse(input);
+    if (!parsed.success) return fromZodError(parsed.error);
+    const { from, subject, body, receivedAt } = parsed.data;
+    // Se construye un mensaje RFC 822 mínimo para reutilizar el mismo lector.
+    const raw = [`From: ${from}`, `Subject: ${subject.replace(/[\r\n]/g, " ")}`, `Date: ${new Date(`${receivedAt}T12:00:00-06:00`).toUTCString()}`, `Message-ID: <pegado-${Date.now()}@cauce.local>`, "Content-Type: text/plain; charset=utf-8", "", body].join("\r\n");
+    const r = await ingestRawEmail(user.id, raw, "UPLOAD", { timeZone: user.timezone });
+    refresh();
+    const messages = { created: "Notificación agregada a la bandeja", ignored: `Se descartó: ${r.reason}`, duplicate: "Ya estaba en la bandeja", not_bank: "El remitente no es un banco reconocido" } as const;
+    return ok({ status: r.status, reason: r.reason }, messages[r.status]);
+  });
+}
