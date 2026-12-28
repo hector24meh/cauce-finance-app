@@ -1,0 +1,763 @@
+// Cauce — modelo relacional
+// Convenciones:
+//  * Dinero: Decimal(14,2) — nunca Float.
+//  * Tasas: Decimal(7,4) expresadas en PORCENTAJE (p. ej. 45.5000 = 45.5 % anual).
+//  * Fechas de negocio: @db.Date (fecha calendario, sin hora). Marcas de auditoría: timestamptz.
+//  * Toda tabla financiera tiene userId para aislamiento y lo indexa.
+//  * Restricciones CHECK adicionales viven en la migración SQL (Prisma no las modela).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Identidad y seguridad ─────────────────────────────
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  name            String
+  passwordHash    String
+  timezone        String    @default("America/Mexico_City")
+  currency        String    @default("MXN") @db.Char(3)
+  /// Configuración del Financial Health Score (pesos y umbrales). Null = valores por defecto.
+  scoreConfig     Json?
+  /// Fecha en que el usuario confirmó su correo con el código. Null = cuenta sin activar.
+  emailVerifiedAt DateTime? @db.Timestamptz(3)
+  /// El usuario pidió al registrarse leer notificaciones bancarias de su correo.
+  wantsEmailSync  Boolean   @default(false)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  passwordResetTokens     PasswordResetToken[]
+  sessions                Session[]
+  accounts                Account[]
+  transactions            Transaction[]
+  categories              Category[]
+  subcategories           Subcategory[]
+  budgets                 Budget[]
+  budgetItems             BudgetItem[]
+  creditCards             CreditCard[]
+  creditCardStatements    CreditCardStatement[]
+  installments            Installment[]
+  debts                   Debt[]
+  debtPayments            DebtPayment[]
+  savingsGoals            SavingsGoal[]
+  goalContributions       GoalContribution[]
+  recurringTransactions   RecurringTransaction[]
+  financialScenarios      FinancialScenario[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  auditLogs               AuditLog[]
+  importBatches           ImportBatch[]
+  emailConnections        EmailConnection[]
+  emailMessages           EmailMessage[]
+  verificationCodes       EmailVerificationCode[]
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  /// SHA-256 del token; el token en claro sólo existe en la cookie.
+  tokenHash  String   @unique
+  expiresAt  DateTime @db.Timestamptz(3)
+  lastUsedAt DateTime @default(now()) @db.Timestamptz(3)
+  userAgent  String?  @db.VarChar(255)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Código de verificación de correo (6 dígitos). Sólo se guarda su hash.
+model EmailVerificationCode {
+  id         String    @id @default(cuid())
+  userId     String
+  codeHash   String    @db.VarChar(64)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  attempts   Int       @default(0)
+  consumedAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// Ventana fija de rate limiting persistente (soporta múltiples instancias).
+model RateLimit {
+  key         String   @id
+  count       Int
+  windowStart DateTime @db.Timestamptz(3)
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String   @db.VarChar(64)
+  entity    String   @db.VarChar(64)
+  entityId  String?
+  /// Metadatos no sensibles (nunca contraseñas, tokens ni datos de tarjeta).
+  metadata  Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([entity, entityId])
+}
+
+// ───────────────────────────── Catálogos ─────────────────────────────
+
+enum CategoryKind {
+  INCOME
+  EXPENSE
+}
+
+model Category {
+  id          String       @id @default(cuid())
+  userId      String
+  name        String       @db.VarChar(60)
+  kind        CategoryKind
+  color       String       @default("#6B7280") @db.VarChar(9)
+  icon        String       @default("circle") @db.VarChar(40)
+  /// Gasto esencial (vivienda, alimentación, salud…): base de la cobertura de emergencia.
+  isEssential Boolean      @default(false)
+  /// Categoría de sistema (p. ej. "Intereses y comisiones"); no se puede eliminar.
+  isSystem    Boolean      @default(false)
+  archived    Boolean      @default(false)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+
+  user                  User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subcategories         Subcategory[]
+  transactions          Transaction[]
+  budgetItems           BudgetItem[]
+  recurringTransactions RecurringTransaction[]
+
+  @@unique([userId, kind, name])
+  @@index([userId, kind])
+}
+
+model Subcategory {
+  id         String   @id @default(cuid())
+  userId     String
+  categoryId String
+  name       String   @db.VarChar(60)
+  archived   Boolean  @default(false)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  user                  User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category              Category               @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  transactions          Transaction[]
+  recurringTransactions RecurringTransaction[]
+
+  @@unique([categoryId, name])
+  @@index([userId])
+}
+
+// ───────────────────────────── Cuentas y libro mayor ─────────────────────────────
+
+enum AccountType {
+  CHECKING // Cuenta bancaria
+  CASH // Efectivo
+  SAVINGS // Cuenta de ahorro
+  INVESTMENT // Cuenta de inversión
+  CREDIT_CARD // Tarjeta de crédito (pasivo)
+  DIGITAL // Cuenta digital / monedero
+}
+
+enum AccountStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+model Account {
+  id             String        @id @default(cuid())
+  userId         String
+  name           String        @db.VarChar(80)
+  institution    String?       @db.VarChar(80)
+  type           AccountType
+  /// Saldo al abrir la cuenta en Cauce. Para tarjetas: negativo = deuda.
+  initialBalance Decimal       @default(0) @db.Decimal(14, 2)
+  /// Fecha a la que corresponde el saldo inicial.
+  openedOn       DateTime      @db.Date
+  currency       String        @default("MXN") @db.Char(3)
+  color          String        @default("#1F6F5C") @db.VarChar(9)
+  /// Últimos 4 dígitos de la tarjeta de débito ligada (para asociar notificaciones por correo).
+  debitLastFour  String?       @db.Char(4)
+  status         AccountStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+
+  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditCard        CreditCard?
+  outgoing          Transaction[]          @relation("TxAccount")
+  incoming          Transaction[]          @relation("TxDestination")
+  recurringOutgoing RecurringTransaction[] @relation("RecAccount")
+  recurringIncoming RecurringTransaction[] @relation("RecDestination")
+  savingsGoals      SavingsGoal[]
+  debts             Debt[]
+  importBatches     ImportBatch[]
+  emailMessages     EmailMessage[]
+
+  @@unique([userId, name])
+  @@index([userId, status])
+}
+
+enum TransactionType {
+  INCOME // Ingreso
+  EXPENSE // Egreso
+  TRANSFER // Transferencia entre cuentas propias
+  CARD_PAYMENT // Pago de tarjeta (transferencia que liquida pasivo)
+  GOAL_CONTRIBUTION // Aportación a meta (transferencia)
+  DEBT_PAYMENT // Abono a capital de una deuda (reduce pasivo, no es gasto)
+  ADJUSTMENT // Ajuste de saldo (con signo)
+  REFUND // Reembolso / devolución (reduce gasto)
+}
+
+enum TransactionStatus {
+  PENDING
+  CLEARED
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  DEBIT_CARD
+  CREDIT_CARD
+  TRANSFER
+  DIRECT_DEBIT
+  CHECK
+  OTHER
+}
+
+model Transaction {
+  id                     String            @id @default(cuid())
+  userId                 String
+  date                   DateTime          @db.Date
+  description            String            @db.VarChar(200)
+  /// > 0 para todos los tipos; con signo sólo para ADJUSTMENT (CHECK en SQL).
+  amount                 Decimal           @db.Decimal(14, 2)
+  type                   TransactionType
+  status                 TransactionStatus @default(CLEARED)
+  categoryId             String?
+  subcategoryId          String?
+  accountId              String
+  destinationAccountId   String?
+  paymentMethod          PaymentMethod     @default(OTHER)
+  notes                  String?           @db.VarChar(1000)
+  isExtraordinary        Boolean           @default(false)
+  recurringTransactionId String?
+  debtPaymentId          String?
+  importBatchId          String?
+  /// Huella normalizada (fecha|monto|descripción) para detección de duplicados.
+  fingerprint            String            @db.VarChar(64)
+  createdAt              DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime          @updatedAt @db.Timestamptz(3)
+
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category             Category?             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  subcategory          Subcategory?          @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
+  account              Account               @relation("TxAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  destinationAccount   Account?              @relation("TxDestination", fields: [destinationAccountId], references: [id], onDelete: Restrict)
+  recurringTransaction RecurringTransaction? @relation(fields: [recurringTransactionId], references: [id], onDelete: SetNull)
+  debtPayment          DebtPayment?          @relation(fields: [debtPaymentId], references: [id], onDelete: Cascade)
+  importBatch          ImportBatch?          @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  goalContribution     GoalContribution?
+  installment          Installment?
+  emailMessage         EmailMessage?
+
+  @@unique([recurringTransactionId, date])
+  @@index([userId, date])
+  @@index([userId, accountId, date])
+  @@index([userId, destinationAccountId])
+  @@index([userId, categoryId, date])
+  @@index([userId, type, date])
+  @@index([userId, fingerprint])
+  @@index([debtPaymentId])
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  BIWEEKLY // Cada 14 días
+  SEMIMONTHLY // Quincenal: días 15 y último
+  MONTHLY
+  BIMONTHLY
+  QUARTERLY
+  ANNUAL
+}
+
+model RecurringTransaction {
+  id                   String              @id @default(cuid())
+  userId               String
+  description          String              @db.VarChar(200)
+  amount               Decimal             @db.Decimal(14, 2)
+  type                 TransactionType
+  categoryId           String?
+  subcategoryId        String?
+  accountId            String
+  destinationAccountId String?
+  paymentMethod        PaymentMethod       @default(OTHER)
+  frequency            RecurrenceFrequency
+  startDate            DateTime            @db.Date
+  endDate              DateTime?           @db.Date
+  /// Si true, se generan movimientos automáticamente (como PENDING) al llegar su fecha.
+  autoCreate           Boolean             @default(true)
+  isActive             Boolean             @default(true)
+  /// Última fecha materializada; la siguiente se calcula a partir de ella.
+  lastGeneratedOn      DateTime?           @db.Date
+  createdAt            DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @db.Timestamptz(3)
+
+  user               User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category           Category?     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  subcategory        Subcategory?  @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
+  account            Account       @relation("RecAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  destinationAccount Account?      @relation("RecDestination", fields: [destinationAccountId], references: [id], onDelete: Restrict)
+  transactions       Transaction[]
+
+  @@index([userId, isActive])
+}
+
+model ImportBatch {
+  id            String   @id @default(cuid())
+  userId        String
+  accountId     String
+  fileName      String   @db.VarChar(255)
+  rowCount      Int
+  importedCount Int
+  skippedCount  Int
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId, createdAt])
+}
+
+// ───────────────────────────── Presupuestos ─────────────────────────────
+
+enum BudgetPeriod {
+  MONTHLY
+  ANNUAL
+}
+
+model Budget {
+  id             String       @id @default(cuid())
+  userId         String
+  name           String       @db.VarChar(80)
+  period         BudgetPeriod
+  year           Int
+  /// 1–12 para mensual; 0 para anual (CHECK en SQL).
+  month          Int          @default(0)
+  /// Límite general opcional; si es null el total es la suma de las partidas.
+  totalLimit     Decimal?     @db.Decimal(14, 2)
+  /// % de uso a partir del cual se alerta.
+  alertThreshold Int          @default(80)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items BudgetItem[]
+
+  @@unique([userId, period, year, month])
+}
+
+model BudgetItem {
+  id         String   @id @default(cuid())
+  userId     String
+  budgetId   String
+  categoryId String
+  limit      Decimal  @db.Decimal(14, 2)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  budget   Budget   @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([budgetId, categoryId])
+  @@index([userId])
+}
+
+// ───────────────────────────── Crédito ─────────────────────────────
+
+model CreditCard {
+  id                 String   @id @default(cuid())
+  userId             String
+  accountId          String   @unique
+  creditLimit        Decimal  @db.Decimal(14, 2)
+  /// Día de corte (1–31; se ajusta al último día en meses cortos).
+  statementDay       Int
+  /// Días naturales entre el corte y la fecha límite de pago.
+  paymentDueDays     Int      @default(20)
+  annualInterestRate Decimal  @db.Decimal(7, 4)
+  /// Últimos 4 dígitos (opcional). Nunca se almacena el número completo ni el CVV.
+  lastFour           String?  @db.Char(4)
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      Account               @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  statements   CreditCardStatement[]
+  installments Installment[]
+
+  @@index([userId])
+}
+
+/// Estado de cuenta: fotografía histórica generada al cierre del periodo.
+model CreditCardStatement {
+  id                String   @id @default(cuid())
+  userId            String
+  creditCardId      String
+  periodStart       DateTime @db.Date
+  periodEnd         DateTime @db.Date
+  dueDate           DateTime @db.Date
+  /// Saldo total adeudado al corte (incluye MSI por vencer).
+  closingBalance    Decimal  @db.Decimal(14, 2)
+  purchases         Decimal  @db.Decimal(14, 2)
+  payments          Decimal  @db.Decimal(14, 2)
+  /// Pago para no generar intereses.
+  noInterestPayment Decimal  @db.Decimal(14, 2)
+  minimumPayment    Decimal  @db.Decimal(14, 2)
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditCard CreditCard @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+
+  @@unique([creditCardId, periodEnd])
+  @@index([userId])
+}
+
+enum InstallmentStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+/// Plan de meses sin intereses ligado a la compra original.
+model Installment {
+  id            String            @id @default(cuid())
+  userId        String
+  creditCardId  String
+  transactionId String            @unique
+  months        Int
+  /// Fecha de la primera mensualidad (corte siguiente a la compra).
+  firstDueDate  DateTime          @db.Date
+  status        InstallmentStatus @default(ACTIVE)
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @db.Timestamptz(3)
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditCard  CreditCard  @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+enum DebtKind {
+  AUTO
+  PERSONAL
+  MORTGAGE
+  BANK_LOAN
+  PERSONAL_DEBT
+  FINANCING
+}
+
+enum PaymentFrequency {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+}
+
+enum DebtStatus {
+  ACTIVE
+  PAID_OFF
+}
+
+model Debt {
+  id                 String           @id @default(cuid())
+  userId             String
+  name               String           @db.VarChar(80)
+  kind               DebtKind
+  lender             String?          @db.VarChar(80)
+  originalAmount     Decimal          @db.Decimal(14, 2)
+  annualInterestRate Decimal          @db.Decimal(7, 4)
+  /// Número de pagos pactados.
+  termPeriods        Int
+  frequency          PaymentFrequency @default(MONTHLY)
+  startDate          DateTime         @db.Date
+  firstPaymentDate   DateTime         @db.Date
+  /// Pago periódico pactado (capital + interés).
+  paymentAmount      Decimal          @db.Decimal(14, 2)
+  /// Cuenta desde la que se paga normalmente.
+  paymentAccountId   String?
+  status             DebtStatus       @default(ACTIVE)
+  notes              String?          @db.VarChar(1000)
+  createdAt          DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime         @updatedAt @db.Timestamptz(3)
+
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  paymentAccount Account?      @relation(fields: [paymentAccountId], references: [id], onDelete: SetNull)
+  payments       DebtPayment[]
+
+  @@index([userId, status])
+}
+
+model DebtPayment {
+  id            String   @id @default(cuid())
+  userId        String
+  debtId        String
+  date          DateTime @db.Date
+  principal     Decimal  @db.Decimal(14, 2)
+  interest      Decimal  @db.Decimal(14, 2)
+  /// Aportación extraordinaria a capital.
+  isExtra       Boolean  @default(false)
+  fromAccountId String
+  notes         String?  @db.VarChar(500)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  debt         Debt          @relation(fields: [debtId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId, date])
+  @@index([debtId, date])
+}
+
+// ───────────────────────────── Metas ─────────────────────────────
+
+enum GoalKind {
+  HOME_DOWN_PAYMENT
+  CAR
+  EMERGENCY_FUND
+  TRAVEL
+  INVESTMENT
+  RETIREMENT
+  OTHER
+}
+
+enum Priority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum GoalStatus {
+  ACTIVE
+  ACHIEVED
+  PAUSED
+}
+
+model SavingsGoal {
+  id                  String     @id @default(cuid())
+  userId              String
+  name                String     @db.VarChar(80)
+  kind                GoalKind
+  targetAmount        Decimal    @db.Decimal(14, 2)
+  targetDate          DateTime   @db.Date
+  startDate           DateTime   @db.Date
+  priority            Priority   @default(MEDIUM)
+  /// Aportación mensual planeada.
+  monthlyContribution Decimal    @db.Decimal(14, 2)
+  accountId           String?
+  color               String     @default("#1F6F5C") @db.VarChar(9)
+  status              GoalStatus @default(ACTIVE)
+  createdAt           DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime   @updatedAt @db.Timestamptz(3)
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account       Account?           @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  contributions GoalContribution[]
+
+  @@index([userId, status])
+}
+
+model GoalContribution {
+  id            String   @id @default(cuid())
+  userId        String
+  goalId        String
+  date          DateTime @db.Date
+  /// Positivo = aportación; negativo = retiro.
+  amount        Decimal  @db.Decimal(14, 2)
+  transactionId String?  @unique
+  notes         String?  @db.VarChar(500)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal        SavingsGoal  @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@index([goalId, date])
+}
+
+// ───────────────────────────── Planeación y avisos ─────────────────────────────
+
+enum ScenarioKind {
+  CASHFLOW
+  SIMULATION
+}
+
+model FinancialScenario {
+  id          String       @id @default(cuid())
+  userId      String
+  name        String       @db.VarChar(80)
+  kind        ScenarioKind
+  /// Supuestos validados con Zod antes de persistir.
+  assumptions Json
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+}
+
+enum NotificationType {
+  UPCOMING_PAYMENT
+  BUDGET_EXCEEDED
+  BUDGET_THRESHOLD
+  CARD_DUE
+  LOAN_PAYMENT
+  GOAL_ACHIEVED
+  UNUSUAL_EXPENSE
+  LOW_BALANCE_PROJECTED
+}
+
+enum Severity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  severity  Severity         @default(INFO)
+  title     String           @db.VarChar(140)
+  body      String           @db.VarChar(500)
+  href      String?          @db.VarChar(200)
+  /// Evita duplicar el mismo aviso (p. ej. "card-due:<id>:2026-03").
+  dedupeKey String           @db.VarChar(160)
+  readAt    DateTime?        @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt, createdAt])
+}
+
+model NotificationPreference {
+  id       String           @id @default(cuid())
+  userId   String
+  type     NotificationType
+  enabled  Boolean          @default(true)
+  /// Días de anticipación (para avisos de pago).
+  leadDays Int              @default(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+}
+
+// ───────────────────────────── Notificaciones bancarias por correo ─────────────────────────────
+
+enum EmailProvider {
+  GMAIL
+}
+
+enum EmailConnectionStatus {
+  ACTIVE
+  ERROR
+}
+
+/// Conexión de sólo lectura a un buzón. El refresh token se guarda cifrado (AES-256-GCM).
+model EmailConnection {
+  id                    String                @id @default(cuid())
+  userId                String
+  provider              EmailProvider
+  emailAddress          String                @db.VarChar(254)
+  encryptedRefreshToken String                @db.Text
+  status                EmailConnectionStatus @default(ACTIVE)
+  lastError             String?               @db.VarChar(300)
+  lastSyncAt            DateTime?             @db.Timestamptz(3)
+  createdAt             DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime              @updatedAt @db.Timestamptz(3)
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages EmailMessage[]
+
+  @@unique([userId, provider, emailAddress])
+}
+
+enum EmailMessageSource {
+  GMAIL
+  UPLOAD
+}
+
+enum EmailMessageStatus {
+  PENDING_REVIEW
+  IMPORTED
+  IGNORED
+  UNPARSED
+}
+
+/// Notificación bancaria detectada. Sólo se guardan los campos extraídos y un extracto breve,
+/// nunca el cuerpo completo del correo.
+model EmailMessage {
+  id                 String             @id @default(cuid())
+  userId             String
+  connectionId       String?
+  source             EmailMessageSource
+  /// Identificador único del correo (Message-ID o id del proveedor) para no procesarlo dos veces.
+  externalId         String             @db.VarChar(300)
+  receivedAt         DateTime           @db.Timestamptz(3)
+  fromAddress        String             @db.VarChar(254)
+  subject            String             @db.VarChar(300)
+  bank               String?            @db.VarChar(40)
+  direction          TransactionType?
+  amount             Decimal?           @db.Decimal(14, 2)
+  date               DateTime?          @db.Date
+  merchant           String?            @db.VarChar(120)
+  lastFour           String?            @db.Char(4)
+  snippet            String             @db.VarChar(500)
+  confidence         Int                @default(0)
+  suggestedAccountId String?
+  status             EmailMessageStatus @default(PENDING_REVIEW)
+  transactionId      String?            @unique
+  createdAt          DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(3)
+
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection       EmailConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  suggestedAccount Account?         @relation(fields: [suggestedAccountId], references: [id], onDelete: SetNull)
+  transaction      Transaction?     @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, externalId])
+  @@index([userId, status, receivedAt])
+}
