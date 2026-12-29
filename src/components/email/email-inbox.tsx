@@ -147,6 +147,18 @@ function PasteDialog({ today }: { today: string }) {
 
 // ───────────── Bandeja ─────────────
 
+type MovementType = "EXPENSE" | "INCOME" | "TRANSFER" | "CARD_PAYMENT";
+const TYPE_OPTIONS: { value: MovementType; label: string }[] = [
+  { value: "EXPENSE", label: "Egreso" },
+  { value: "INCOME", label: "Ingreso" },
+  { value: "TRANSFER", label: "Transferencia entre mis cuentas" },
+  { value: "CARD_PAYMENT", label: "Pago de tarjeta" },
+];
+const TYPE_HINT: Partial<Record<MovementType, string>> = {
+  TRANSFER: "La contraparte parece ser tú: se registra como transferencia entre tus cuentas, no como ingreso ni gasto.",
+  CARD_PAYMENT: "Es el pago de una tarjeta de crédito: reduce su deuda y no cuenta como gasto. Elige la cuenta desde la que pagaste.",
+};
+
 export interface InboxRowDTO {
   id: string;
   status: "PENDING_REVIEW" | "IMPORTED" | "IGNORED" | "UNPARSED";
@@ -155,33 +167,56 @@ export interface InboxRowDTO {
   fromAddress: string;
   subject: string;
   snippet: string;
-  direction: "EXPENSE" | "INCOME" | null;
+  kind: MovementType;
   amount: string | null;
   date: string | null;
   description: string;
   lastFour: string | null;
   confidence: number;
-  suggestedAccountId: string | null;
+  originId: string | null;
+  destinationId: string | null;
   suggestedCategoryId: string | null;
   duplicates: { id: string; date: string; description: string; amount: string }[];
   transactionStatus: string | null;
 }
 
-interface Draft { accountId: string | null; categoryId: string | null; description: string; amount: string; date: string; type: "EXPENSE" | "INCOME" }
+interface Draft { type: MovementType; accountId: string | null; destinationAccountId: string | null; categoryId: string | null; description: string; amount: string; date: string }
 
-export function EmailInbox({ rows, accounts, categories }: { rows: InboxRowDTO[]; accounts: { id: string; name: string; color: string }[]; categories: CategoryOptionDTO[] }) {
+interface AccountOption { id: string; name: string; color: string; type: string }
+
+const isTransferType = (t: MovementType) => t === "TRANSFER" || t === "CARD_PAYMENT";
+
+export function EmailInbox({ rows, accounts, categories }: { rows: InboxRowDTO[]; accounts: AccountOption[]; categories: CategoryOptionDTO[] }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
-    Object.fromEntries(rows.map((r) => [r.id, { accountId: r.suggestedAccountId, categoryId: r.suggestedCategoryId, description: r.description, amount: r.amount ?? "", date: r.date ?? r.receivedAt.slice(0, 10), type: r.direction ?? "EXPENSE" }])),
+    Object.fromEntries(
+      rows.map((r) => [
+        r.id,
+        {
+          type: r.kind,
+          // En ingresos y egresos la cuenta del aviso es la única cuenta; en transferencias, origen/destino según el sentido.
+          accountId: isTransferType(r.kind) ? r.originId : (r.originId ?? r.destinationId),
+          destinationAccountId: isTransferType(r.kind) ? r.destinationId : null,
+          categoryId: r.suggestedCategoryId,
+          description: r.description,
+          amount: r.amount ?? "",
+          date: r.date ?? r.receivedAt.slice(0, 10),
+        },
+      ]),
+    ),
   );
   const [pending, start] = useTransition();
   const update = (id: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
-  const ready = (r: InboxRowDTO) => {
-    const d = drafts[r.id];
-    return r.status === "PENDING_REVIEW" && !!d.accountId && !!d.categoryId && /^\d+(\.\d{1,2})?$/.test(d.amount) && Number(d.amount) > 0 && r.duplicates.length === 0;
-  };
+  const complete = (d: Draft) =>
+    !!d.accountId && /^\d+(\.\d{1,2})?$/.test(d.amount) && Number(d.amount) > 0 &&
+    (isTransferType(d.type) ? !!d.destinationAccountId && d.destinationAccountId !== d.accountId : !!d.categoryId);
+  const ready = (r: InboxRowDTO) => r.status === "PENDING_REVIEW" && complete(drafts[r.id]) && r.duplicates.length === 0;
   const readyRows = rows.filter(ready);
-  const toPayload = (r: InboxRowDTO) => ({ messageId: r.id, ...drafts[r.id] });
+  const toPayload = (r: InboxRowDTO) => {
+    const d = drafts[r.id];
+    return { messageId: r.id, type: d.type, accountId: d.accountId, destinationAccountId: isTransferType(d.type) ? d.destinationAccountId : null, categoryId: isTransferType(d.type) ? null : d.categoryId, description: d.description, amount: d.amount, date: d.date };
+  };
   const run = (fn: () => Promise<{ ok: boolean; message?: string; error?: string }>) => start(async () => { const res = await fn(); if (res.ok) toast.success(res.message); else toast.error(res.error); });
+  const options = (filter: (a: AccountOption) => boolean) => accounts.filter(filter).map((a) => ({ value: a.id, label: a.name, color: a.color }));
 
   if (!rows.length) return <p className="px-1 py-10 text-center text-sm text-muted-foreground">No hay notificaciones en esta vista.</p>;
 
@@ -189,7 +224,7 @@ export function EmailInbox({ rows, accounts, categories }: { rows: InboxRowDTO[]
     <div className="space-y-3">
       {readyRows.length > 1 && (
         <div className="flex items-center justify-between rounded-md border bg-subtle px-4 py-2.5 text-sm">
-          <span>{readyRows.length} notificaciones listas (cuenta y categoría asignadas, sin duplicados)</span>
+          <span>{readyRows.length} notificaciones listas (datos completos, sin duplicados)</span>
           <Button size="sm" disabled={pending} onClick={() => run(() => registerManyEmailAction(readyRows.map(toPayload)))}><Check /> Registrar las {readyRows.length}</Button>
         </div>
       )}
@@ -197,6 +232,7 @@ export function EmailInbox({ rows, accounts, categories }: { rows: InboxRowDTO[]
         {rows.map((r) => {
           const d = drafts[r.id];
           const editable = r.status === "PENDING_REVIEW" || r.status === "UNPARSED";
+          const transfer = isTransferType(d.type);
           return (
             <li key={r.id} className="space-y-3 px-4 py-4">
               <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
@@ -216,20 +252,46 @@ export function EmailInbox({ rows, accounts, categories }: { rows: InboxRowDTO[]
                 ) : (
                   <div className="flex gap-1.5">
                     <Button size="sm" variant="ghost" disabled={pending} onClick={() => run(() => setEmailStatusAction([r.id], "IGNORED"))}><X /> Ignorar</Button>
-                    <Button size="sm" disabled={pending || !d.accountId || !d.categoryId || !d.amount} onClick={() => run(() => registerEmailAction(toPayload(r)))}><Check /> Registrar</Button>
+                    <Button size="sm" disabled={pending || !complete(d)} onClick={() => run(() => registerEmailAction(toPayload(r)))}><Check /> Registrar</Button>
                   </div>
                 )}
               </div>
               {editable && (
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[120px_minmax(0,1.4fr)_120px_140px_minmax(0,1fr)_minmax(0,1fr)]">
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[120px_minmax(0,1.3fr)_110px_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)]">
                   <Input aria-label="Fecha" type="date" value={d.date} onChange={(e) => update(r.id, { date: e.target.value })} />
                   <Input aria-label="Descripción" value={d.description} onChange={(e) => update(r.id, { description: e.target.value })} />
                   <Input aria-label="Monto" inputMode="decimal" className="text-right tabular" value={d.amount} onChange={(e) => update(r.id, { amount: e.target.value })} />
-                  <SelectField id={`dir-${r.id}`} aria-label="Tipo" value={d.type} onChange={(v) => update(r.id, { type: v as Draft["type"], categoryId: null })} options={[{ value: "EXPENSE", label: "Egreso" }, { value: "INCOME", label: "Ingreso" }]} />
-                  <SelectField id={`acc-${r.id}`} aria-label="Cuenta" value={d.accountId} invalid={!d.accountId} placeholder="Cuenta" onChange={(v) => update(r.id, { accountId: v })} options={accounts.map((a) => ({ value: a.id, label: a.name, color: a.color }))} />
-                  <SelectField id={`cat-${r.id}`} aria-label="Categoría" value={d.categoryId} invalid={!d.categoryId} placeholder="Categoría" onChange={(v) => update(r.id, { categoryId: v })} options={categories.filter((c) => c.kind === d.type).map((c) => ({ value: c.id, label: c.name, color: c.color }))} />
+                  <SelectField
+                    id={`dir-${r.id}`}
+                    aria-label="Tipo"
+                    value={d.type}
+                    onChange={(v) => {
+                      const next = v as MovementType;
+                      const wasTransfer = isTransferType(d.type);
+                      update(r.id, {
+                        type: next,
+                        categoryId: null,
+                        // Al cambiar entre gasto/ingreso y transferencia se conserva la cuenta del aviso.
+                        destinationAccountId: isTransferType(next) ? (wasTransfer ? d.destinationAccountId : null) : null,
+                        accountId: next === "CARD_PAYMENT" && accounts.find((a) => a.id === d.accountId)?.type === "CREDIT_CARD" ? null : d.accountId,
+                      });
+                    }}
+                    options={TYPE_OPTIONS}
+                  />
+                  {transfer ? (
+                    <>
+                      <SelectField id={`from-${r.id}`} aria-label="Desde" value={d.accountId} invalid={!d.accountId} placeholder="Desde" onChange={(v) => update(r.id, { accountId: v })} options={options((a) => a.type !== "CREDIT_CARD" && a.id !== d.destinationAccountId)} />
+                      <SelectField id={`to-${r.id}`} aria-label="Hacia" value={d.destinationAccountId} invalid={!d.destinationAccountId} placeholder={d.type === "CARD_PAYMENT" ? "Tarjeta" : "Hacia"} onChange={(v) => update(r.id, { destinationAccountId: v })} options={options((a) => (d.type === "CARD_PAYMENT" ? a.type === "CREDIT_CARD" : a.type !== "CREDIT_CARD") && a.id !== d.accountId)} />
+                    </>
+                  ) : (
+                    <>
+                      <SelectField id={`acc-${r.id}`} aria-label="Cuenta" value={d.accountId} invalid={!d.accountId} placeholder="Cuenta" onChange={(v) => update(r.id, { accountId: v })} options={options(() => true)} />
+                      <SelectField id={`cat-${r.id}`} aria-label="Categoría" value={d.categoryId} invalid={!d.categoryId} placeholder="Categoría" onChange={(v) => update(r.id, { categoryId: v })} options={categories.filter((c) => c.kind === d.type).map((c) => ({ value: c.id, label: c.name, color: c.color }))} />
+                    </>
+                  )}
                 </div>
               )}
+              {editable && TYPE_HINT[d.type] && <p className="text-xs text-muted-foreground">{TYPE_HINT[d.type]}</p>}
               {r.duplicates.length > 0 && r.status === "PENDING_REVIEW" && (
                 <p className="flex items-center gap-1.5 text-xs text-warning"><Copy className="size-3.5" /> Posible duplicado de “{r.duplicates[0].description}” ({formatDate(r.duplicates[0].date)}, {formatMoney(r.duplicates[0].amount)}). Puedes registrarla de todos modos o ignorarla.</p>
               )}

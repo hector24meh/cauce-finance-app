@@ -12,15 +12,21 @@ import { type ActionResult, fail, fromZodError, ok } from "@/types/action";
 const id = z.string().cuid();
 const refresh = () => revalidatePath("/", "layout");
 
-const registerSchema = z.object({
-  messageId: id,
-  accountId: id,
-  categoryId: id,
-  description: z.string().trim().min(2).max(200),
-  amount: z.string().regex(/^\d{1,12}(\.\d{1,2})?$/).refine((v) => Number(v) > 0, "Monto no válido"),
-  date: z.string().refine(isValidISODate, "Fecha no válida"),
-  type: z.enum(["EXPENSE", "INCOME"]),
-});
+const registerSchema = z
+  .object({
+    messageId: id,
+    type: z.enum(["EXPENSE", "INCOME", "TRANSFER", "CARD_PAYMENT"]),
+    accountId: id,
+    destinationAccountId: id.nullable().optional().transform((v) => v ?? null),
+    categoryId: id.nullable().optional().transform((v) => v ?? null),
+    description: z.string().trim().min(2).max(200),
+    amount: z.string().regex(/^\d{1,12}(\.\d{1,2})?$/).refine((v) => Number(v) > 0, "Monto no válido"),
+    date: z.string().refine(isValidISODate, "Fecha no válida"),
+  })
+  .refine((v) => (v.type === "TRANSFER" || v.type === "CARD_PAYMENT" ? !!v.destinationAccountId : !!v.categoryId), {
+    message: "Completa la categoría o la cuenta destino",
+    path: ["categoryId"],
+  });
 
 export async function registerEmailAction(input: unknown): Promise<ActionResult> {
   return runAction("email.register", async () => {

@@ -62,13 +62,13 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
           <p className="text-xs text-muted-foreground">Al registrar, el movimiento queda como <strong>pendiente</strong>: confírmalo cuando aparezca en tu estado de cuenta (así una compra cancelada no altera tus saldos).</p>
           <EmailInbox
             key={view}
-            accounts={options.accounts.filter((a) => a.status === "ACTIVE").map((a) => ({ id: a.id, name: a.name, color: a.color }))}
+            accounts={options.accounts.filter((a) => a.status === "ACTIVE").map((a) => ({ id: a.id, name: a.name, color: a.color, type: a.type }))}
             categories={options.categories}
             rows={rows.map((r) => ({
               id: r.id, status: r.status, receivedAt: r.receivedAt.toISOString(), bank: r.bank, fromAddress: r.fromAddress, subject: r.subject, snippet: r.snippet,
-              direction: r.direction === "INCOME" ? "INCOME" : r.direction === "EXPENSE" ? "EXPENSE" : null, amount: r.amount?.toFixed(2) ?? null,
+              kind: r.kind, amount: r.amount?.toFixed(2) ?? null,
               date: r.date ? toISODate(r.date) : null, description: r.description, lastFour: r.lastFour, confidence: r.confidence,
-              suggestedAccountId: r.suggestedAccountId, suggestedCategoryId: r.suggestedCategoryId, duplicates: r.duplicates, transactionStatus: r.transaction?.status ?? null,
+              originId: r.originId, destinationId: r.destinationId, suggestedCategoryId: r.suggestedCategoryId, duplicates: r.duplicates, transactionStatus: r.transaction?.status ?? null,
             }))}
           />
         </div>

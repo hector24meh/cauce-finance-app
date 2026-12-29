@@ -14,14 +14,16 @@ interface MailMessage {
 
 /** Modo de entrega efectivo (la UI lo usa para explicar dónde llegó el código en desarrollo). */
 export function mailDeliveryMode(): "smtp" | "outbox" | "console" | "disabled" {
-  if (env.SMTP_HOST) return "smtp";
+  // El buzón local es una elección explícita (desarrollo y pruebas E2E): tiene prioridad sobre SMTP
+  // para que una batería de pruebas nunca envíe correos reales a direcciones ficticias.
   if (env.MAIL_OUTBOX_DIR) return "outbox";
+  if (env.SMTP_HOST) return "smtp";
   return isProduction ? "disabled" : "console";
 }
 
 /**
- * Envío de correo vía SMTP. Sin SMTP:
- *  - con MAIL_OUTBOX_DIR, cada mensaje se guarda como JSON en esa carpeta (desarrollo y pruebas E2E);
+ * Envío de correo. Con MAIL_OUTBOX_DIR, cada mensaje se guarda como JSON en esa carpeta (desarrollo y
+ * pruebas E2E) aunque haya SMTP. Si no, se usa SMTP. Sin ninguno de los dos:
  *  - en desarrollo, se imprime en la consola del servidor;
  *  - en producción, se registra un error (el envío es obligatorio para activar cuentas).
  */

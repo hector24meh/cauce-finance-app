@@ -9,3 +9,7 @@ if (fs.existsSync(envFile)) {
     if (m) process.env[m[1]] = m[2];
   }
 }
+
+// Las pruebas NUNCA deben enviar correos reales: se anula cualquier SMTP del .env local
+// (Prisma carga .env por su cuenta, pero no sobrescribe variables ya definidas).
+for (const key of ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD"]) process.env[key] = "";

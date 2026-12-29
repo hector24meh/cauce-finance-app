@@ -744,6 +744,10 @@ model EmailMessage {
   amount             Decimal?           @db.Decimal(14, 2)
   date               DateTime?          @db.Date
   merchant           String?            @db.VarChar(120)
+  /// Sentido respecto a la cuenta del banco que notifica: "in" (entra dinero) u "out" (sale).
+  flow               String?            @db.VarChar(3)
+  /// Banco de la contraparte, si el aviso lo menciona (p. ej. "BBVA MEXICO").
+  counterpartyBank   String?            @db.VarChar(60)
   lastFour           String?            @db.Char(4)
   snippet            String             @db.VarChar(500)
   confidence         Int                @default(0)

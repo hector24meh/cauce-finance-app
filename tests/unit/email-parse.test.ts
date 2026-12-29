@@ -65,3 +65,89 @@ describe("cifrado de tokens", () => {
     expect(() => seal("x", "corta")).toThrow("32 bytes");
   });
 });
+
+/**
+ * Estructura de avisos reales de BBVA y Nu (México), con NOMBRES, MONTOS Y DATOS INVENTADOS.
+ * El titular ficticio es "Juan Carlos Ramírez Soto".
+ */
+describe("formatos de BBVA y Nu", () => {
+  const owner = "Juan Carlos Ramírez Soto";
+  const at = new Date("2026-12-26T23:40:00Z");
+
+  it("BBVA: transferencia a cuenta de débito de un tercero es egreso con destinatario", () => {
+    const r = parseNotification({
+      from: "BBVA <notificaciones@bbva.mx>",
+      subject: "La transferencia a cuenta de débito fue exitosa",
+      text: "#tableForOutlook{width:600px} Notificación BBVA Transferencia exitosa a cuenta de débito BBVA Ramírez Soto Juan Carlos, te compartimos los detalles de tu transferencia. Nombre del destinatario: GARCIA LUNA MARTA ELENA Monto: $ 1,234.50 Cuenta destino: 1234567890 Detalles de operación Concepto: renta Fecha: 26 de diciembre de 2026 Hora: 17:36:12 h Folio de internet: 0000000000 Saludos, Equipo BBVA. &iquest;No reconoces esta operación?",
+      receivedAt: at,
+      ownerName: owner,
+    });
+    expect(r).toMatchObject({ kind: "transaction", direction: "EXPENSE", flow: "out", amount: "1234.50", merchant: "GARCIA LUNA MARTA ELENA", date: "2026-12-26" });
+    expect(r.snippet).not.toContain("{");
+    expect(r.snippet).toContain("¿No reconoces");
+  });
+
+  it("BBVA: transferencia al propio titular se propone como transferencia entre cuentas", () => {
+    const r = parseNotification({
+      from: "notificaciones@bbva.mx",
+      subject: "La transferencia a cuenta de débito fue exitosa",
+      text: "Notificación BBVA Transferencia exitosa a cuenta de débito BBVA Ramírez Soto Juan Carlos, te compartimos los detalles de tu transferencia. Nombre del destinatario: JUAN CARLOS RAMIREZ SOTO Monto: $ 5,000.00 Cuenta destino: 1234 Fecha: 26 de diciembre de 2026",
+      receivedAt: at,
+      ownerName: owner,
+    });
+    expect(r).toMatchObject({ direction: "TRANSFER", flow: "out", amount: "5000.00" });
+  });
+
+  it("Nu: transferencia recibida del propio titular es transferencia entre cuentas (no ingreso)", () => {
+    const r = parseNotification({
+      from: "Nu México <hola@nu.com.mx>",
+      subject: "¡Recibiste una transferencia!",
+      text: "Esta cantidad ya está disponible en tu cuenta ‌ ‌ ‌ ‌ Transferencia recibida Hola, Juan Carlos: JUAN CARLOS RAMIREZ SOTO hizo una transferencia a tu Cuenta Nu por: Monto: $9,000.00 Fecha: 26/DIC/2026",
+      receivedAt: at,
+    });
+    expect(r).toMatchObject({ direction: "TRANSFER", flow: "in", amount: "9000.00", merchant: "JUAN CARLOS RAMIREZ SOTO", date: "2026-12-26" });
+    expect(r.snippet).not.toMatch(/‌/);
+  });
+
+  it("Nu: transferencia recibida de un tercero es ingreso", () => {
+    const r = parseNotification({ from: "hola@nu.com.mx", subject: "¡Recibiste una transferencia!", text: "Hola, Juan Carlos: PEDRO MORALES DIAZ hizo una transferencia a tu Cuenta Nu por: Monto: $750.00", receivedAt: at });
+    expect(r).toMatchObject({ direction: "INCOME", flow: "in", merchant: "PEDRO MORALES DIAZ" });
+  });
+
+  it("Nu: transferencia enviada al propio titular en otro banco, con banco destino", () => {
+    const r = parseNotification({
+      from: "hola@nu.com.mx",
+      subject: "Tu transferencia fue exitosa",
+      text: "Te confirmamos que tu transferencia fue realizada Juan Carlos Transferencia exitosa Hola, Juan Carlos Nos da gusto confirmarte que tu transferencia para Juan Carlos Ramírez Soto se envió correctamente. Detalles de la transferencia: Monto: $2,000.00 Fecha: 03/DIC/2026 Hora: 05:34 Concepto: Transferencia Nombre: Juan Carlos Ramírez Soto Entidad: BBVA MEXICO Tarjeta de débito: 12345678 Estatus: Completada",
+      receivedAt: new Date("2026-12-03T11:40:00Z"),
+    });
+    expect(r).toMatchObject({ direction: "TRANSFER", flow: "out", amount: "2000.00", counterpartyBank: "BBVA MEXICO", date: "2026-12-03" });
+  });
+
+  it("Nu: pago recibido en la tarjeta de crédito es pago de tarjeta (no gasto)", () => {
+    const r = parseNotification({
+      from: "hola@nu.com.mx",
+      subject: "¡Recibimos tu pago!",
+      text: "Ya lo puedes ver en tu app; ¡Gracias por tu pago! Hola, Juan Carlos: Recibimos el pago que hiciste a tu tarjeta de crédito Nu por: $1,500.75 Esta cantidad ya está disponible en tu línea de crédito. Aviso de Privacidad ® Nubank",
+      receivedAt: at,
+    });
+    expect(r).toMatchObject({ kind: "transaction", direction: "CARD_PAYMENT", flow: "in", amount: "1500.75" });
+  });
+
+  it("un pie de correo con 'token' o 'aviso de privacidad' no descarta un movimiento real", () => {
+    const r = parseNotification({
+      from: "alertas@bbva.mx",
+      subject: "Compra con tu tarjeta",
+      text: "Realizaste una compra por $99.00 en OXXO. BBVA nunca te pedirá tu token ni contraseñas. Consulta nuestro aviso de privacidad.",
+      receivedAt: at,
+    });
+    expect(r).toMatchObject({ kind: "transaction", direction: "EXPENSE", amount: "99.00" });
+  });
+});
+
+describe("aviso incompleto", () => {
+  it("clasifica tipo y contraparte aunque falte el monto", () => {
+    const r = parseNotification({ from: "hola@nu.com.mx", subject: "¡Recibiste una transferencia!", text: "Hola, Juan Carlos: JUAN CARLOS RAMIREZ SOTO hizo una transferencia a tu Cuenta Nu por: Monto:", receivedAt: new Date("2026-12-26T12:00:00Z") });
+    expect(r).toMatchObject({ kind: "transaction", direction: "TRANSFER", flow: "in", amount: null, confidence: 20 });
+  });
+});
