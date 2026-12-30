@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { AlertTriangle, CheckCircle2, CircleAlert, Clock, CreditCard, Plus } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleAlert, Clock, CreditCard, Plus, History } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -30,6 +30,7 @@ const STATUS: Record<StatementStatus, { label: string; icon: typeof CheckCircle2
   pending: { label: "Pendiente", icon: Clock, className: "text-muted-foreground" },
   overdue: { label: "Vencido", icon: CircleAlert, className: "text-negative" },
   no_balance: { label: "Sin saldo", icon: CheckCircle2, className: "text-muted-foreground" },
+  historical: { label: "Histórico (antes de usar Cauce)", icon: History, className: "text-muted-foreground" },
 };
 
 export default async function CardsPage() {
@@ -92,7 +93,7 @@ export default async function CardsPage() {
                 <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-5 [&>*]:bg-card">
                   <Kpi label="Saldo utilizado" value={<Money value={moneyToString(card.debt)} />} hint={`Disponible ${formatMoney(card.available)}`} />
                   <Kpi label="Utilización" value={formatPercent(card.utilization)} hint={`de ${formatMoney(card.creditLimit)}`} favorable={card.utilization ? card.utilization.lte(30) : null} />
-                  <Kpi label="Pago para no generar intereses" value={<Money value={moneyToString(s?.remainingNoInterest ?? ZERO)} />} hint={s ? `Estado al ${formatDate(s.periodEnd)}: ${formatMoney(s.noInterestPayment)}` : "Sin estado cerrado"} formula="Saldo al corte − mensualidades MSI aún no facturadas − pagos ya realizados" />
+                  <Kpi label="Pago para no generar intereses" value={<Money value={moneyToString(s?.remainingNoInterest ?? ZERO)} />} hint={s ? `Estado al ${formatDate(s.periodEnd)}: ${formatMoney(s.noInterestPayment)}` : card.lastHistorical ? `Último estado importado: ${formatDate(card.lastHistorical.periodEnd)} (histórico)` : "Sin estado cerrado"} formula="Saldo al corte − mensualidades MSI aún no facturadas − pagos ya realizados" />
                   <Kpi label="Pago mínimo" value={<Money value={moneyToString(s?.minimumPayment ?? ZERO)} />} hint={s && card.interestIfMinimum.greaterThan(0) ? `Pagar sólo el mínimo costaría ≈ ${formatMoney(card.interestIfMinimum)} de interés` : "Regla Banxico"} formula="Mayor entre 1.5 % del saldo revolvente + intereses + IVA y 1.25 % del límite, más MSI del periodo" />
                   <Kpi
                     label="Fecha límite de pago"

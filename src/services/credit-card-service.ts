@@ -110,7 +110,12 @@ export async function refreshComputedStatements(userId: string, accountIds: stri
   await closeStatements(userId, new Date());
 }
 
-export type StatementStatus = "paid" | "minimum" | "pending" | "overdue" | "no_balance";
+/**
+ * "historical": corte cuya fecha límite es anterior al alta de la tarjeta en Cauce (p. ej. un estado
+ * de cuenta viejo que se importó). Su pago ya está reflejado en el saldo con que se dio de alta, así
+ * que no se trata como pendiente ni vencido.
+ */
+export type StatementStatus = "paid" | "minimum" | "pending" | "overdue" | "no_balance" | "historical";
 
 export function statementStatus(s: { noInterestPayment: Decimal; minimumPayment: Decimal; dueDate: Date }, paidSinceCut: Decimal, today: Date): StatementStatus {
   if (s.noInterestPayment.lte(0)) return "no_balance";
@@ -140,6 +145,8 @@ export async function listCreditCards(userId: string, today: Date) {
       const debt = debtFromLedgerBalance(balance);
       const current = cycleFor(today, card.statementDay, card.paymentDueDays);
       const latest = card.statements[0] ?? null;
+      // El último corte vigente: los históricos no generan pagos pendientes, avisos ni intereses estimados.
+      const currentLatest = latest && latest.dueDate >= card.account.openedOn ? latest : null;
       const statements = await Promise.all(
         card.statements.map(async (s) => {
           const paid = await db.transaction.aggregate({
@@ -148,6 +155,7 @@ export async function listCreditCards(userId: string, today: Date) {
           });
           const paidSinceCut = toDecimal(paid._sum.amount);
           const typed = { noInterestPayment: toDecimal(s.noInterestPayment), minimumPayment: toDecimal(s.minimumPayment), dueDate: s.dueDate };
+          if (s.dueDate < card.account.openedOn) return { ...s, paidSinceCut, status: "historical" as StatementStatus, remainingNoInterest: ZERO };
           return { ...s, paidSinceCut, status: statementStatus(typed, paidSinceCut, today), remainingNoInterest: Decimal.max(typed.noInterestPayment.minus(paidSinceCut), ZERO) };
         }),
       );
@@ -179,14 +187,16 @@ export async function listCreditCards(userId: string, today: Date) {
         statementDay: card.statementDay,
         paymentDueDays: card.paymentDueDays,
         currentCycle: current,
-        latestStatement: latest ? statements[0] : null,
+        latestStatement: currentLatest ? statements[0] : null,
+        /** Último estado de cuenta importado anterior al alta en Cauce (sólo informativo). */
+        lastHistorical: statements.find((s) => s.status === "historical") ?? null,
         statements,
         plans: activePlans,
         completedPlans: plans.filter((p) => p.progress.remainingCount === 0),
         unbilledMSI,
         revolving,
         /** Interés estimado del mes si sólo se cubre el pago mínimo del último estado. */
-        interestIfMinimum: latest ? estimateMonthlyInterest(toDecimal(latest.noInterestPayment).minus(toDecimal(latest.minimumPayment)), card.annualInterestRate) : ZERO,
+        interestIfMinimum: currentLatest ? estimateMonthlyInterest(toDecimal(currentLatest.noInterestPayment).minus(toDecimal(currentLatest.minimumPayment)), card.annualInterestRate) : ZERO,
       };
     }),
   );

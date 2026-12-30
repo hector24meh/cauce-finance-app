@@ -85,3 +85,32 @@ describe("tarjetas y MSI", () => {
     expect(feb).toHaveLength(0);
   });
 });
+
+describe("estados de cuenta anteriores al alta de la tarjeta", () => {
+  it("se muestran como históricos: sin pago pendiente, sin aviso de vencido y sin obligaciones", async () => {
+    const { refreshNotifications } = await import("@/services/notification-engine");
+    await import("@/services/notification-generators");
+    const u = await createUser("historico@test.mx");
+    const card = await createAccount(u.id, "Nu", "CREDIT_CARD", "-18168.41");
+    // Dada de alta en Cauce el 28 dic 2026; se importa el estado de cuenta de enero 2026.
+    await db.account.update({ where: { id: card.id }, data: { openedOn: d("2026-12-28") } });
+    const cc = await db.creditCard.update({ where: { accountId: card.id }, data: { statementDay: 13, paymentDueDays: 13 } });
+    const batch = await db.importBatch.create({ data: { userId: u.id, accountId: card.id, fileName: "enero.pdf", rowCount: 0, importedCount: 0, skippedCount: 0, kind: "STATEMENT" } });
+    await db.creditCardStatement.create({
+      data: { userId: u.id, creditCardId: cc.id, periodStart: d("2025-12-14"), periodEnd: d("2026-01-13"), dueDate: d("2026-01-26"), closingBalance: "12509.46", purchases: "3326.14", payments: "3301.78", noInterestPayment: "1091.26", minimumPayment: "1513.58", importBatchId: batch.id },
+    });
+
+    const today = d("2026-12-30");
+    const [c] = await listCreditCards(u.id, today);
+    expect(c.statements[0].status).toBe("historical");
+    expect(c.statements[0].remainingNoInterest.toFixed(2)).toBe("0.00");
+    expect(c.latestStatement).toBeNull();
+    expect(c.lastHistorical?.periodEnd.toISOString().slice(0, 10)).toBe("2026-01-13");
+    expect(c.interestIfMinimum.toFixed(2)).toBe("0.00");
+    expect(c.debt.toFixed(2)).toBe("18168.41"); // el saldo de alta no cambia
+
+    await refreshNotifications(u.id, today);
+    expect(await db.notification.count({ where: { userId: u.id, type: "CARD_DUE" } })).toBe(0);
+    expect((await upcomingObligations(u.id, today, 30)).filter((o) => o.kind === "card")).toHaveLength(0);
+  });
+});
