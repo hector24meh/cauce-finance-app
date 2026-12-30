@@ -48,7 +48,7 @@ export async function registerUser(input: RegisterInput, ip: string): Promise<{ 
   }
 }
 
-export async function authenticate(input: LoginInput, ip: string): Promise<{ id: string }> {
+export async function authenticate(input: LoginInput, ip: string): Promise<{ id: string; emailVerifiedAt: Date | null; onboardingCompletedAt: Date | null }> {
   const ipLimit = await consumeRateLimit(`login:ip:${ip}`, RATE_LIMITS.login.limit * 3, RATE_LIMITS.login.windowSeconds);
   const emailKey = `login:email:${sha256(input.email)}`;
   const emailLimit = await consumeRateLimit(emailKey, RATE_LIMITS.login.limit, RATE_LIMITS.login.windowSeconds);
@@ -57,7 +57,7 @@ export async function authenticate(input: LoginInput, ip: string): Promise<{ id:
     throw new DomainError(`Demasiados intentos. Intenta de nuevo en ${minutes} min.`);
   }
 
-  const user = await db.user.findUnique({ where: { email: input.email }, select: { id: true, passwordHash: true } });
+  const user = await db.user.findUnique({ where: { email: input.email }, select: { id: true, passwordHash: true, emailVerifiedAt: true, onboardingCompletedAt: true } });
   if (!user) {
     await burnPasswordCheck(input.password);
     throw new DomainError(GENERIC_LOGIN_ERROR);
@@ -69,7 +69,7 @@ export async function authenticate(input: LoginInput, ip: string): Promise<{ id:
   }
   await resetRateLimit(emailKey);
   await audit({ userId: user.id, action: "auth.login", entity: "User", entityId: user.id });
-  return { id: user.id };
+  return { id: user.id, emailVerifiedAt: user.emailVerifiedAt, onboardingCompletedAt: user.onboardingCompletedAt };
 }
 
 /**

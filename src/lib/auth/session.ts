@@ -15,6 +15,10 @@ export interface SessionUser {
   currency: string;
   emailVerifiedAt: Date | null;
   wantsEmailSync: boolean;
+  onboardingCompletedAt: Date | null;
+  onboardingStep: string | null;
+  tourCompletedAt: Date | null;
+  tourDismissedAt: Date | null;
 }
 
 /** Crea la sesión en BD y fija la cookie. Sólo puede llamarse desde Server Actions o Route Handlers. */
@@ -49,7 +53,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
       id: true,
       expiresAt: true,
       lastUsedAt: true,
-      user: { select: { id: true, email: true, name: true, timezone: true, currency: true, emailVerifiedAt: true, wantsEmailSync: true } },
+      user: { select: { id: true, email: true, name: true, timezone: true, currency: true, emailVerifiedAt: true, wantsEmailSync: true, onboardingCompletedAt: true, onboardingStep: true, tourCompletedAt: true, tourDismissedAt: true } },
     },
   });
   if (!session) return null;

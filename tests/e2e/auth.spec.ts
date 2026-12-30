@@ -34,7 +34,7 @@ test.describe.serial("autenticación", () => {
     await page.getByLabel("Código de verificación").fill(code === "000000" ? "111111" : "000000");
     await expect(page.getByText(/Código incorrecto. Te quedan 4/)).toBeVisible();
     await page.getByLabel("Código de verificación").fill(code);
-    await page.waitForURL("/");
+    await page.waitForURL("/bienvenida");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
     await page.getByRole("button", { name: "Menú de usuario" }).click();

@@ -50,7 +50,7 @@ async function main() {
   console.info(`Seed: ${toISODate(start)} → ${toISODate(today)}`);
 
   await db.user.deleteMany({ where: { email: EMAIL } });
-  const user = await db.user.create({ data: { email: EMAIL, name: "Ana Martínez", passwordHash: await hashPassword(PASSWORD), timezone: TZ, emailVerifiedAt: new Date() } });
+  const user = await db.user.create({ data: { email: EMAIL, name: "Ana Martínez", passwordHash: await hashPassword(PASSWORD), timezone: TZ, emailVerifiedAt: new Date(), onboardingCompletedAt: new Date(), onboardingStep: "resumen", tourDismissedAt: new Date() } });
   await seedDefaultCategories(user.id);
   await seedNotificationPreferences(user.id);
   const uid = user.id;

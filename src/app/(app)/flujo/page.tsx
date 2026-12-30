@@ -12,6 +12,9 @@ import { forecastInputs, historicalCashflow } from "@/services/cashflow-service"
 import { listDebts } from "@/services/debt-service";
 import { recurringMonthlyTotals } from "@/services/recurring-service";
 import type { Assumptions } from "@/lib/finance/forecast";
+import { FinancialCalendar } from "@/components/forecasts/financial-calendar";
+import { financialCalendar } from "@/services/obligations-service";
+import { toISODate } from "@/lib/dates";
 
 const loading = () => <Skeleton className="h-[420px] w-full rounded-lg" />;
 const CashflowForecast = dynamic(() => import("@/components/forecasts/cashflow-forecast").then((m) => m.CashflowForecast), { loading });
@@ -21,12 +24,13 @@ export const metadata: Metadata = { title: "Flujo de efectivo" };
 
 export default async function CashflowPage() {
   const { user, today } = await getUserContext();
-  const [history, inputs, recurring, debts, saved] = await Promise.all([
+  const [history, inputs, recurring, debts, saved, calendar] = await Promise.all([
     historicalCashflow(user.id, today, 12),
     forecastInputs(user.id, today),
     recurringMonthlyTotals(user.id),
     listDebts(user.id, today),
     db.financialScenario.findMany({ where: { userId: user.id, kind: "CASHFLOW" }, orderBy: { createdAt: "desc" }, take: 10 }),
+    financialCalendar(user.id, today, 45),
   ]);
   const current = history.at(-1);
   const closed = history.filter((h) => !h.partial);
@@ -44,9 +48,15 @@ export default async function CashflowPage() {
           <Kpi label="Obligaciones fijas / mes" value={<Money value={moneyToString(recurring.expense.plus(obligations))} />} hint={`Recurrentes ${formatMoney(recurring.expense)} + préstamos ${formatMoney(obligations)}`} />
         </KpiStrip>
 
+        <div data-tour="calendar">
+          <Section title="Calendario financiero" description="Próximos 45 días: cuándo recibes ingresos y cuándo debes pagar. Los ingresos se confirman al llegar.">
+            <FinancialCalendar entries={calendar} today={toISODate(today)} />
+          </Section>
+        </div>
+
         <CashflowHistoryChart rows={history.map((h) => ({ month: h.month, inflow: moneyToString(h.inflow), outflow: moneyToString(h.outflow), closing: moneyToString(h.closing) }))} />
 
-        <Section title="Componentes recurrentes" description="Base de la proyección; edítalos en Transacciones › Recurrentes.">
+        <Section title="Componentes recurrentes" description="Base de la proyección; edítalos en Movimientos › Recurrentes.">
           <dl className="grid gap-4 sm:grid-cols-4">
             <div><dt className="text-xs text-muted-foreground">Ingresos recurrentes</dt><dd className="font-medium tabular">{formatMoney(recurring.income)}/mes</dd></div>
             <div><dt className="text-xs text-muted-foreground">Gastos recurrentes</dt><dd className="font-medium tabular">{formatMoney(recurring.expense)}/mes</dd></div>

@@ -17,7 +17,7 @@ import { transactionQuerySchema } from "@/schemas/transaction";
 import { getTransactionFormOptions } from "@/services/form-options-service";
 import { listTransactions } from "@/services/transaction-service";
 
-export const metadata: Metadata = { title: "Transacciones" };
+export const metadata: Metadata = { title: "Movimientos" };
 
 type Search = Record<string, string | undefined>;
 
@@ -63,7 +63,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
   return (
     <>
       <PageHeader
-        title="Transacciones"
+        title="Movimientos"
         description="Ingresos, egresos, transferencias y ajustes. Las transferencias y pagos de tarjeta no cuentan como ingreso ni gasto."
         actions={
           <>

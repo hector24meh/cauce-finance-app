@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Landmark, Pencil, Plus, Trash2 } from "lucide-react";
+import { Landmark, Pencil, Plus, ScanLine, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DebtFormDialog, DebtPaymentDialog, DeleteDebtButton } from "@/components/debts/debt-dialogs";
@@ -47,7 +47,12 @@ export default async function DebtsPage() {
       <PageHeader
         title="Deudas y préstamos"
         description="Cada abono separa capital (reduce el pasivo) e intereses (gasto). Los simuladores usan el mismo motor de amortización."
-        actions={<DebtFormDialog title="Nueva deuda" initial={blank} accounts={accounts} trigger={<Button><Plus /> Nueva deuda</Button>} />}
+        actions={
+          <>
+            <Button asChild variant="outline"><Link href="/transacciones/importar#documento"><ScanLine /> Escanear contrato</Link></Button>
+            <DebtFormDialog title="Nueva deuda" initial={blank} accounts={accounts} trigger={<Button><Plus /> Nueva deuda</Button>} />
+          </>
+        }
       />
       {debts.length === 0 ? (
         <EmptyState icon={Landmark} title="Sin deudas registradas" description="Registra créditos automotrices, hipotecarios, personales o deudas con terceros." action={<DebtFormDialog title="Nueva deuda" initial={blank} accounts={accounts} trigger={<Button><Plus /> Registrar deuda</Button>} />} />

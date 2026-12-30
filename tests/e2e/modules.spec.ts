@@ -11,9 +11,9 @@ test.describe("módulos con datos de demostración", () => {
     await page.waitForURL("/");
   });
 
-  const PAGES: [string, string][] = [
-    ["/", "Resumen financiero"],
-    ["/transacciones", "Transacciones"],
+  const PAGES: [string, string | RegExp][] = [
+    ["/", /^Hola, /],
+    ["/transacciones", "Movimientos"],
     ["/transacciones/recurrentes", "Movimientos recurrentes"],
     ["/transacciones/importar", "Importar estado de cuenta"],
     ["/cuentas", "Cuentas"],
@@ -31,8 +31,10 @@ test.describe("módulos con datos de demostración", () => {
 
   test("todas las páginas cargan sin errores", async ({ page }) => {
     const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+    let current = "";
+    page.on("pageerror", (e) => errors.push(`${current}: ${e.message.slice(0, 120)}`));
     for (const [path, heading] of PAGES) {
+      current = path;
       const res = await page.goto(path);
       expect(res?.status(), path).toBe(200);
       await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();

@@ -78,12 +78,26 @@ saldos, estados de cuenta, deudas y presupuestos cuadran con las mismas reglas q
 Al crear una cuenta se envía un **código de 6 dígitos** al correo (válido 10 minutos, máximo 5
 intentos, reenvío cada 60 s y hasta 6 por hora). Hasta capturarlo, la cuenta no puede usar la app ni
 las APIs. En el registro, la casilla **"Detectar mis compras desde mi correo"** hace que, al activar la
-cuenta, se continúe directo a conectar Gmail (o a la bandeja de correos si Gmail no está configurado).
+cuenta, el asistente de bienvenida recuerde conectar el correo en su paso «Correo».
 Las cuentas creadas antes de esta función se marcaron como verificadas.
 
 En desarrollo, sin SMTP configurado, los correos (código de activación y recuperación de contraseña)
 se imprimen en la consola del servidor. Con `MAIL_OUTBOX_DIR=".mail-outbox"` se guardan como archivos
 JSON en esa carpeta (así funcionan las pruebas E2E).
+
+## Asistente de bienvenida y recorrido guiado
+
+Al activar su cuenta, cada usuario entra al asistente `/bienvenida` (7 pasos como máximo; se guarda al avanzar y se retoma donde se quedó, incluso tras cerrar sesión):
+
+1. **Cómo empezar**: importar estados de cuenta (con consentimiento explícito) o empezar desde hoy.
+2. **Cuentas**: al menos una cuenta bancaria, digital o de efectivo con su saldo de hoy.
+3. **Estados de cuenta** (sólo si eligió importar): varios PDF a la vez, con vista previa y corrección antes de guardar. Se detectan PDF protegidos, escaneados (sin texto: no hay OCR) y en una moneda distinta de MXN.
+4. **Ingresos**: nómina semanal (día de la semana), quincenal (15 y último día, 10 y 25 o días propios), mensual (día del mes; en meses cortos se usa el último día) u otra periodicidad; fijos o variables, y fuentes adicionales (bonos, comisiones). Cada pago se anota como **pendiente** en su fecha y no cuenta como dinero disponible hasta confirmarse.
+5. **Pagos fijos**: plantillas (renta, auto, servicios, suscripciones, tarjeta…), día de pago, frecuencia, cuenta, método opcional y recordatorio propio. Si se importó historial, se sugieren ingresos y pagos que se repiten (sólo se guardan al confirmarlos).
+6. **Correo**: conexión opcional de una o varias cuentas (Outlook/Hotmail y Gmail vía OAuth), con regreso al asistente al autorizar.
+7. **Resumen**: frecuencia y próxima nómina, ingreso mensual, pagos fijos, dinero comprometido, correos e historial; los datos que faltan se muestran como estado vacío.
+
+Las cuentas creadas antes de esta versión se marcan como configuradas (migración `onboarding_tour`). Al terminar el asistente se inicia un recorrido guiado por el inicio; se puede omitir, cerrar con `Esc` y repetir desde **Ayuda y tutorial** (barra lateral), que también ofrece el recorrido del módulo actual, preguntas frecuentes (`/ayuda`) e instrucciones. Cada página tiene un icono `?` junto al título con su recorrido corto. En **Configuración › Perfil financiero** se modifica todo lo capturado.
 
 ## Notificaciones bancarias por correo
 
@@ -92,10 +106,19 @@ envían los bancos y los propone como movimientos en una bandeja de revisión. N
 confirmación, y lo registrado queda como *pendiente* hasta conciliarlo con el estado de cuenta.
 
 - **Subir o pegar correos** (.eml o texto): funciona siempre, con cualquier proveedor de correo.
-- **Conectar Gmail** (OAuth, sólo lectura): sincroniza automáticamente cada 30 minutos.
+- **Conectar Outlook / Hotmail** (Microsoft Graph, sólo lectura) o **Gmail** (OAuth, sólo lectura):
+  sincroniza automáticamente cada 30 minutos mientras la app está en uso.
 
 Qué se lee y qué se guarda:
-- Sólo se consultan correos de remitentes bancarios conocidos (`src/config/bank-emails.ts`).
+- Sólo se descargan correos de remitentes bancarios conocidos (`src/config/bank-emails.ts`). En Gmail el
+  filtro lo aplica Google; en Outlook, Cauce lee el remitente de los correos nuevos (todas las carpetas,
+  incluido "Correo no deseado") y descarga sólo los de bancos.
+- **Recibos de nómina (CFDI):** también se descargan correos de cualquier remitente con XML adjunto y
+  asunto de nómina/CFDI. Si el XML es un CFDI de nómina timbrado (`TipoDeComprobante="N"`), se propone
+  el **neto** como ingreso en su fecha de pago (Salario › Nómina; Aguinaldo si es extraordinaria) y se
+  registra **confirmado**, con percepciones y deducciones en las notas. El folio fiscal (UUID) evita
+  duplicados. De RFC, CURP, NSS y cuenta no se guarda nada (de la cuenta, sólo la terminación).
+- "Revisar anteriores" vuelve a revisar los últimos 90 días o el último año sin duplicar lo ya registrado.
 - Se descartan sin guardarse los códigos de seguridad, avisos de acceso, promociones y estados de cuenta.
 - De cada notificación se guardan sólo los campos extraídos y un extracto de 480 caracteres, nunca el
   cuerpo completo. El token de Google se guarda cifrado con AES-256-GCM y se revoca al desconectar.
@@ -106,6 +129,31 @@ Qué se lee y qué se guarda:
 > no plantillas oficiales de cada banco. Revisa la bandeja y, si un formato no se reconoce bien, ajusta
 > las reglas en `src/lib/email/parse-notification.ts` con ejemplos reales (las pruebas usan correos
 > sintéticos).
+
+### Activar la conexión con Outlook / Hotmail
+
+1. Entra a [Microsoft Entra](https://entra.microsoft.com) con tu cuenta de Microsoft. Si te pide crear un
+   directorio o inquilino gratuito, acéptalo (es requisito de Microsoft para registrar aplicaciones).
+2. **Aplicaciones › Registros de aplicaciones › Nuevo registro**:
+   - Nombre: `Cauce`.
+   - Tipos de cuenta admitidos: **Solo cuentas personales de Microsoft**.
+   - URI de redirección: plataforma **Web**, `http://localhost:3000/api/email/microsoft/callback`.
+3. En **Información general**, copia el **Id. de aplicación (cliente)**.
+4. En **Certificados y secretos › Nuevo secreto de cliente**, crea uno y copia su **Valor** (no el
+   "Id. de secreto"). Anota cuándo vence: al expirar habrá que crear otro.
+5. En **Permisos de API › Agregar un permiso › Microsoft Graph › Permisos delegados**, agrega
+   `Mail.Read`, `User.Read` y `offline_access`. En cuentas personales no se necesita consentimiento de
+   administrador.
+6. Agrega a `.env` (y `EMAIL_TOKEN_KEY` si aún no existe):
+   ```bash
+   MICROSOFT_CLIENT_ID="..."
+   MICROSOFT_CLIENT_SECRET="..."
+   EMAIL_TOKEN_KEY="$(openssl rand -base64 32)"
+   ```
+7. Reinicia el servidor y pulsa **Conectar Outlook** en la bandeja.
+
+Microsoft no permite revocar el acceso desde la app en cuentas personales: al desconectar, Cauce borra
+el token y además conviene retirar el permiso en https://account.live.com/consent/Manage.
 
 ### Activar la conexión con Gmail
 
@@ -126,6 +174,44 @@ Qué se lee y qué se guarda:
 En modo de prueba, Google sólo permite a los usuarios de prueba que agregaste. Para abrirlo al público,
 `gmail.readonly` es un alcance restringido: Google exige verificación de la app y una evaluación de
 seguridad anual.
+
+## Estados de cuenta en PDF
+
+En **Transacciones › Importar › Estado de cuenta en PDF** se sube el PDF original que descargas del
+banco. Formatos soportados: **Tarjeta de Crédito Nu** y **cuentas de débito BBVA** (Libretón / nómina).
+
+- **Lectura verificable:** se leen texto y posiciones del PDF (`unpdf`); en BBVA, cargos y abonos se
+  distinguen por su columna. Lo leído se compara contra los totales que imprime el banco y, si no
+  cuadra, se avisa antes de importar.
+- **Desglose:** compras, pagos, depósitos, nómina y aguinaldo (extraordinario), transferencias propias
+  (detectadas por tu nombre, van a la cuenta del otro banco), pagos a terceros y retiros (a la cuenta
+  de efectivo, si existe).
+- **Compras a meses (Nu):** cada plan se registra una vez por su monto total con su plazo; las
+  mensualidades del estado de cuenta se omiten porque Cauce las programa en la tarjeta.
+- **Conciliación:** lo que ya llegó por correo o registraste a mano (mismo monto, cuenta y fecha a ±4
+  días) no se duplica; los pendientes que coinciden se confirman. Se muestra el saldo al corte del
+  banco y el de Cauce antes y después de importar.
+- **Tarjeta:** se guarda el corte del banco (pago para no generar intereses, pago mínimo con meses,
+  deuda total) y se proponen día de corte, plazo de pago, límite y tasa (límite y tasa sólo si es el
+  estado de cuenta más reciente). Los cortes que calcula Cauce después de esa fecha se recalculan.
+- **Seguro y reversible:** el PDF no se guarda (sólo su SHA-256, para no importarlo dos veces); RFC,
+  CLABE y números de cuenta no se almacenan. "Deshacer" elimina lo creado, devuelve a pendiente lo que
+  se confirmó y quita el corte del banco.
+- **Correo:** Nu y BBVA no adjuntan el estado de cuenta; avisan que está disponible. Ese aviso genera
+  una notificación con la fecha límite de pago y un enlace para subir el PDF.
+
+Para agregar un banco: un detector y un lector en `src/lib/statements/` que devuelvan `ParsedStatement`,
+con pruebas sobre renglones sintéticos (`tests/fixtures/statements.ts`), nunca PDF reales.
+
+## Fotos y documentos escaneados (OCR local)
+
+En **Movimientos › Importar › Foto o documento escaneado** (o **Deudas › Escanear contrato**) se puede tomar una foto con el celular o subir una imagen JPG/PNG/WEBP o un PDF, digital o escaneado, en español o inglés:
+
+- **Contrato o carátula de crédito** (auto, hipoteca, personal): monto, tasa anual, CAT, plazo, frecuencia, pago, fechas de firma y primer pago, comisión por apertura e institución. Se verifica que el pago cuadre con monto, tasa y plazo y se abre el registro de la deuda prellenado.
+- **Ticket o recibo**: total (no el subtotal ni el IVA), fecha, comercio y forma de pago → registro del gasto prellenado.
+- **Estado de cuenta impreso** (Nu o BBVA): se lee con los mismos lectores que el PDF original y los totales del banco verifican la lectura. «Estado de cuenta en PDF» también acepta fotos y escaneos.
+
+Cada dato muestra el renglón del documento de donde salió; nada se guarda sin confirmación. El OCR es [Tesseract](https://github.com/naptha/tesseract.js) con los modelos `spa` y `eng` incluidos en `node_modules` (sin descargas ni servicios externos, sin costo): la imagen se endereza (orientación EXIF e inclinación), se pasa a escala de grises y se lee en el servidor; no se guarda el archivo ni el texto. Dependencias nativas: `sharp` y `@napi-rs/canvas` (binarios precompilados para macOS, Linux y Windows). Límites: 10 MB por archivo y 10 páginas por PDF escaneado; las fotos HEIC del iPhone se deben compartir como JPG («Más compatible»).
 
 ## Scripts
 

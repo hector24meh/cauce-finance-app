@@ -36,8 +36,8 @@ export default async function AccountDetailPage({ params, searchParams }: { para
 
   const isCard = account.type === "CREDIT_CARD";
   const [history, series] = await Promise.all([
-    accountHistory(user.id, account.id, account.initialBalance, page, PAGE_SIZE),
-    dailyBalanceSeries(user.id, [{ id: account.id, initialBalance: account.initialBalance }], addDays(today, -364), today),
+    accountHistory(user.id, account.id, account.effectiveInitial, page, PAGE_SIZE),
+    dailyBalanceSeries(user.id, [{ id: account.id, initialBalance: account.effectiveInitial }], addDays(today, -364), today),
   ]);
   const dto = toAccountDTO(account);
   const pageCount = Math.max(Math.ceil(history.total / PAGE_SIZE), 1);

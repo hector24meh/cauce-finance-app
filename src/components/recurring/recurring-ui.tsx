@@ -28,6 +28,15 @@ export function RecurringFormDialog({ ruleId, initial, options, trigger, title }
   });
   const type = form.watch("type");
   const categoryId = form.watch("categoryId");
+  const frequency = form.watch("frequency");
+  const monthDays = form.watch("monthDays") ?? [];
+  const setDay = (i: number, raw: string) => {
+    const next = [...monthDays];
+    const n = Number(raw.replace(/\D/g, ""));
+    next[i] = n;
+    const clean = next.filter((d) => d >= 1 && d <= 31);
+    form.setValue("monthDays", clean.length === 2 ? clean : next.filter((d) => d > 0), { shouldValidate: clean.length === 2 });
+  };
   const isTransfer = type === "TRANSFER" || type === "CARD_PAYMENT";
   const accounts = options.accounts.filter((a) => a.status === "ACTIVE");
   const acc = (f?: (a: (typeof accounts)[number]) => boolean) => accounts.filter(f ?? (() => true)).map((a) => ({ value: a.id, label: a.name, color: a.color, group: ACCOUNT_TYPE_LABEL[a.type] }));
@@ -93,6 +102,30 @@ export function RecurringFormDialog({ ruleId, initial, options, trigger, title }
           <FormRow label="Fin" htmlFor="r-end" optional error={errors.endDate?.message}>
             <Input id="r-end" type="date" {...form.register("endDate")} />
           </FormRow>
+          {frequency === "SEMIMONTHLY" && (
+            <FormRow label="Días de pago" htmlFor="r-days" hint="Por omisión el 15 y el último día del mes. Escribe 31 para «último día»." error={(errors.monthDays as { message?: string } | undefined)?.message} className="sm:col-span-2">
+              <div className="flex items-center gap-2">
+                <Input id="r-days" aria-label="Primer día" inputMode="numeric" className="w-20 tabular" placeholder="15" value={monthDays[0] ?? ""} onChange={(e) => setDay(0, e.target.value)} />
+                <span className="text-sm text-muted-foreground">y</span>
+                <Input aria-label="Segundo día" inputMode="numeric" className="w-20 tabular" placeholder="31" value={monthDays[1] ?? ""} onChange={(e) => setDay(1, e.target.value)} />
+              </div>
+            </FormRow>
+          )}
+          <FormRow label="Descripción (opcional)" htmlFor="r-notes" optional className="sm:col-span-2">
+            <Input id="r-notes" placeholder="p. ej. Pago mensual del financiamiento de mi automóvil" {...form.register("notes")} />
+          </FormRow>
+          {type === "INCOME" ? (
+            <label className="flex items-start gap-2 text-sm sm:col-span-2">
+              <Controller control={form.control} name="isVariable" render={({ field }) => <Checkbox checked={field.value} onCheckedChange={(c) => field.onChange(c === true)} className="mt-0.5" />} />
+              <span>Monto variable<span className="block text-xs text-muted-foreground">Comisiones u honorarios: el monto es un estimado.</span></span>
+            </label>
+          ) : (
+            <FormRow label="Recordatorio" htmlFor="r-remind" className="sm:col-span-2">
+              <Controller control={form.control} name="reminderDaysBefore" render={({ field }) => (
+                <SelectField id="r-remind" value={field.value == null ? null : String(field.value)} onChange={(v) => field.onChange(v == null ? null : Number(v))} noneLabel="Según mis preferencias de avisos" options={[["0", "Sin recordatorio"], ["1", "1 día antes"], ["3", "3 días antes"], ["5", "5 días antes"], ["7", "Una semana antes"]].map(([value, label]) => ({ value, label }))} />
+              )} />
+            </FormRow>
+          )}
           <label className="flex items-center gap-2 text-sm">
             <Controller control={form.control} name="autoCreate" render={({ field }) => <Checkbox checked={field.value} onCheckedChange={(c) => field.onChange(c === true)} />} />
             Generar automáticamente

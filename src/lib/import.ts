@@ -126,9 +126,9 @@ export function guessMapping(headers: string[]): Partial<ColumnMapping> {
 
 /** Palabras clave → nombre de categoría por defecto (respaldo cuando no hay historial). */
 const KEYWORDS: [RegExp, string][] = [
-  [/walmart|soriana|chedraui|la comer|costco|sams|superama|oxxo|7 eleven|bodega aurrera|heb|tianguis|mercado/, "Alimentación"],
-  [/rappi|uber eats|didi food|restaurante|taqueria|starbucks|cafe|sushi|pizza|vips|sanborns/, "Alimentación"],
-  [/pemex|gasolin|shell|bp |mobil|uber|didi|cabify|estacionamiento|caseta|metro|tag /, "Transporte"],
+  [/walmart|soriana|chedraui|la comer|costco|sams|superama|oxxo|7 ?eleven|bodega aurrera|heb|tianguis|mercado(?! pago)/, "Alimentación"],
+  [/rappi|uber eats|didi food|restaurante|taqueria|starbucks|cafe|sushi|pizza|vips|sanborns|carls jr|burger|mcdonald|kfc|italianni|creperi|rest /, "Alimentación"],
+  [/pemex|gasolin|shell|bp |mobil|uber|didi|cabify|estacionamiento|caseta|metro|tag |trans urban|metrorrey|ecovia/, "Transporte"],
   [/cfe|telmex|totalplay|izzi|megacable|telcel|at&t|movistar|naturgy|gas natural|agua|sacmex/, "Servicios"],
   [/netflix|spotify|disney|hbo|max |prime video|amazon prime|apple|icloud|google one|youtube|chatgpt|adobe/, "Suscripciones"],
   [/farmacia|similares|doctor|hospital|laboratorio|smart fit|sports world|gimnasio|dentista/, "Salud"],
@@ -162,8 +162,10 @@ export function suggestCategory(
   const kind = row.type === "INCOME" ? "INCOME" : "EXPENSE";
   const pool = categories.filter((c) => c.kind === kind);
   if (row.categoryHint) {
-    const hint = normalizeDescription(row.categoryHint);
-    const match = pool.find((c) => normalizeDescription(c.name) === hint);
+    // Singular o plural indistinto ("Restaurante" ↔ "Restaurantes", "Servicio" ↔ "Servicios").
+    const stem = (v: string) => normalizeDescription(v).replace(/(es|s)$/, "");
+    const hint = stem(row.categoryHint);
+    const match = pool.find((c) => stem(c.name) === hint);
     if (match) return { categoryId: match.id, source: "file" };
   }
   const fromHistory = history.get(`${kind}:${merchantKey(row.description)}`);

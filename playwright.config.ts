@@ -14,7 +14,8 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 7"] }, testMatch: /responsive\.spec\.ts/ },
   ],
   webServer: {
-    command: `MAIL_OUTBOX_DIR=.mail-outbox npx next dev -p ${PORT}`,
+    // Entorno determinista: buzón local y sin conexiones reales a Gmail/Outlook (aunque el .env las tenga).
+    command: `MAIL_OUTBOX_DIR=.mail-outbox GOOGLE_CLIENT_ID= MICROSOFT_CLIENT_ID= npx next dev -p ${PORT}`,
     url: `http://localhost:${PORT}/login`,
     reuseExistingServer: true,
     timeout: 120_000,

@@ -27,7 +27,7 @@ export function authorizationUrl(state: string, challenge: string): string {
     response_type: "code",
     scope: GMAIL_SCOPE,
     access_type: "offline",
-    prompt: "consent",
+    prompt: "consent select_account",
     include_granted_scopes: "false",
     state,
     code_challenge: challenge,

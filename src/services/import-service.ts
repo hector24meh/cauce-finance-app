@@ -7,6 +7,7 @@ import { merchantKey } from "@/lib/finance/analytics";
 import { isLikelyDuplicate } from "@/lib/finance/duplicates";
 import { type ColumnMapping, normalizeRow, suggestCategory } from "@/lib/import";
 import { audit } from "@/services/audit-service";
+import { refreshComputedStatements } from "@/services/credit-card-service";
 import { createTransaction } from "@/services/transaction-service";
 import { DomainError } from "@/types/action";
 
@@ -157,6 +158,7 @@ export async function commitImport(userId: string, accountId: string, fileName: 
     }
   }
   await db.importBatch.update({ where: { id: batch.id }, data: { importedCount: imported, skippedCount: totalRows - imported } });
+  if (rows.length) await refreshComputedStatements(userId, [accountId], parseISODate(rows.map((r) => r.date).sort()[0]));
   await audit({ userId, action: "import", entity: "ImportBatch", entityId: batch.id, metadata: { imported, failed: failures.length } });
   return { batchId: batch.id, imported, skipped: totalRows - imported, failures };
 }
@@ -164,8 +166,19 @@ export async function commitImport(userId: string, accountId: string, fileName: 
 export async function undoImport(userId: string, batchId: string) {
   const batch = await db.importBatch.findFirst({ where: { id: batchId, userId } });
   if (!batch) throw new DomainError("Importación no encontrada");
+  const affected = await db.transaction.findMany({ where: { userId, importBatchId: batchId }, select: { date: true, accountId: true, destinationAccountId: true } });
   const res = await db.transaction.deleteMany({ where: { userId, importBatchId: batchId, debtPaymentId: null } });
+  // Un estado de cuenta pudo confirmar movimientos pendientes (p. ej. de correos): vuelven a pendientes.
+  if (batch.confirmedTransactionIds.length) {
+    await db.transaction.updateMany({ where: { userId, id: { in: batch.confirmedTransactionIds }, status: "CLEARED" }, data: { status: "PENDING" } });
+  }
+  // El corte importado del banco se elimina en cascada con el lote; Cauce lo recalcula en el mantenimiento.
   await db.importBatch.delete({ where: { id: batchId } });
+  const from = [batch.periodStart, ...affected.map((t) => t.date)].filter((x): x is Date => !!x).sort((a, b) => a.getTime() - b.getTime())[0];
+  if (from) {
+    const accounts = [batch.accountId, ...affected.flatMap((t) => [t.accountId, t.destinationAccountId]).filter((x): x is string => !!x)];
+    await refreshComputedStatements(userId, [...new Set(accounts)], from);
+  }
   await audit({ userId, action: "delete", entity: "ImportBatch", entityId: batchId, metadata: { removed: res.count } });
   return res.count;
 }

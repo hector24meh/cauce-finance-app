@@ -26,25 +26,24 @@ export interface NavGroup {
   items: NavItem[];
 }
 
+/**
+ * Navegación agrupada por frecuencia de uso: lo diario arriba, el análisis al final.
+ * Los títulos coinciden con el encabezado de cada página.
+ */
 export const NAVIGATION: NavGroup[] = [
   {
-    label: "General",
+    label: "Día a día",
     items: [
-      { title: "Resumen financiero", href: "/", icon: LayoutGrid },
-      { title: "Transacciones", href: "/transacciones", icon: ArrowLeftRight },
-      { title: "Cuentas", href: "/cuentas", icon: Wallet },
-    ],
-  },
-  {
-    label: "Planeación",
-    items: [
+      { title: "Inicio", href: "/", icon: LayoutGrid },
+      { title: "Movimientos", href: "/transacciones", icon: ArrowLeftRight },
       { title: "Presupuestos", href: "/presupuestos", icon: PieChart },
       { title: "Metas de ahorro", href: "/metas", icon: Flag },
     ],
   },
   {
-    label: "Crédito",
+    label: "Cuentas y crédito",
     items: [
+      { title: "Cuentas", href: "/cuentas", icon: Wallet },
       { title: "Tarjetas de crédito", href: "/tarjetas", icon: CreditCard },
       { title: "Deudas y préstamos", href: "/deudas", icon: Landmark },
     ],

@@ -11,7 +11,7 @@ import { listDebts } from "@/services/debt-service";
 export interface ForecastInputsDTO {
   start: string;
   startingBalance: string;
-  recurring: { label: string; amount: string; kind: "income" | "expense"; frequency: string; startDate: string; endDate: string | null }[];
+  recurring: { label: string; amount: string; kind: "income" | "expense"; frequency: string; startDate: string; endDate: string | null; monthDays: number[] }[];
   variableMonthlyIncome: string;
   variableMonthlyExpense: string;
   events: { date: string; amount: string; label: string; kind: "card" | "installment" | "loan" | "pending" | "one_time" }[];
@@ -24,7 +24,7 @@ export async function historicalCashflow(userId: string, today: Date, months = 1
   const dayBefore = addDays(from, -1);
   const [flows, opening] = await Promise.all([
     monthlyFlowsForAccounts(userId, accounts.map((a) => a.id), from, today),
-    dailyBalanceSeries(userId, accounts.map((a) => ({ id: a.id, initialBalance: a.initialBalance })), dayBefore, dayBefore),
+    dailyBalanceSeries(userId, accounts.map((a) => ({ id: a.id, initialBalance: a.effectiveInitial })), dayBefore, dayBefore),
   ]);
   const byMonth = new Map(flows.map((f) => [f.month, f]));
   let balance = opening[0]?.balance ?? ZERO;
@@ -83,7 +83,7 @@ export async function forecastInputs(userId: string, today: Date): Promise<Forec
     startingBalance: startingBalance.toFixed(2),
     recurring: rules
       .filter((r) => r.type === "EXPENSE" || liquidIds.has(r.accountId))
-      .map((r) => ({ label: r.description, amount: r.amount.toFixed(2), kind: r.type === "INCOME" ? "income" : "expense", frequency: r.frequency, startDate: toISODate(r.startDate), endDate: r.endDate ? toISODate(r.endDate) : null })),
+      .map((r) => ({ label: r.description, amount: r.amount.toFixed(2), kind: r.type === "INCOME" ? "income" : "expense", frequency: r.frequency, startDate: toISODate(r.startDate), endDate: r.endDate ? toISODate(r.endDate) : null, monthDays: r.monthDays })),
     variableMonthlyIncome: sumBy([income._sum.amount ?? 0], (v) => v).dividedBy(6).toFixed(2),
     variableMonthlyExpense: Decimal.max(sumBy([expense._sum.amount ?? 0], (v) => v).minus(refunds._sum.amount?.toString() ?? "0"), 0).dividedBy(6).toFixed(2),
     events,

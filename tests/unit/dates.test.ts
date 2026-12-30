@@ -71,3 +71,23 @@ describe("recurrence", () => {
     expect(occ.map(toISODate)).toEqual(["2025-02-05", "2025-03-05"]);
   });
 });
+
+describe("quincenas con días propios", () => {
+  it("10 y 25, y 15 y fin de mes en febrero", async () => {
+    const { occurrencesBetween } = await import("@/lib/finance/recurrence");
+    const { parseISODate, toISODate } = await import("@/lib/dates");
+    const r = { startDate: parseISODate("2027-01-10"), frequency: "SEMIMONTHLY" as const, monthDays: [10, 25] };
+    expect(occurrencesBetween(r, parseISODate("2027-01-01"), parseISODate("2027-02-28")).map(toISODate)).toEqual(["2027-01-10", "2027-01-25", "2027-02-10", "2027-02-25"]);
+    const def = { startDate: parseISODate("2027-01-31"), frequency: "SEMIMONTHLY" as const, monthDays: [15, 31] };
+    expect(occurrencesBetween(def, parseISODate("2027-01-01"), parseISODate("2027-03-01")).map(toISODate)).toEqual(["2027-01-31", "2027-02-15", "2027-02-28"]);
+  });
+});
+
+describe("mensual con día fijo", () => {
+  it("el día 31 se respeta después de febrero", async () => {
+    const { occurrencesBetween } = await import("@/lib/finance/recurrence");
+    const { parseISODate, toISODate } = await import("@/lib/dates");
+    const r = { startDate: parseISODate("2027-02-28"), frequency: "MONTHLY" as const, monthDays: [31] };
+    expect(occurrencesBetween(r, parseISODate("2027-02-01"), parseISODate("2027-05-31")).map(toISODate)).toEqual(["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]);
+  });
+});

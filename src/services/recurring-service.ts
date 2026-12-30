@@ -7,7 +7,7 @@ import { logger } from "@/lib/logger";
 import { Decimal, toDecimal, ZERO } from "@/lib/money";
 import { audit } from "@/services/audit-service";
 import { createTransaction } from "@/services/transaction-service";
-import type { RecurringInput } from "@/schemas/recurring";
+import type { RecurringData as RecurringInput } from "@/schemas/recurring";
 import { DomainError } from "@/types/action";
 
 export async function listRecurring(userId: string) {
@@ -61,6 +61,14 @@ function ruleData(input: RecurringInput) {
     endDate: input.endDate ? parseISODate(input.endDate) : null,
     autoCreate: input.autoCreate,
     isActive: input.isActive,
+    notes: input.notes ?? null,
+    reminderDaysBefore: input.reminderDaysBefore ?? null,
+    isVariable: input.type === "INCOME" ? (input.isVariable ?? false) : false,
+    incomeKind: input.type === "INCOME" ? (input.incomeKind ?? null) : null,
+    monthDays:
+      input.frequency === "SEMIMONTHLY" ? [...(input.monthDays ?? [])].sort((a, b) => a - b)
+      : ["MONTHLY", "BIMONTHLY", "QUARTERLY", "ANNUAL"].includes(input.frequency) ? (input.monthDays ?? []).slice(0, 1)
+      : [],
   };
 }
 
@@ -139,6 +147,8 @@ export interface UpcomingOccurrence {
   accountId: string;
   destinationAccountId: string | null;
   categoryId: string | null;
+  reminderDaysBefore: number | null;
+  isVariable: boolean;
 }
 
 /** Próximas ocurrencias (aún no materializadas) dentro de [from, to]. */
@@ -148,7 +158,7 @@ export async function upcomingRecurring(userId: string, from: Date, to: Date): P
   for (const r of rules) {
     const start = r.lastGeneratedOn && r.lastGeneratedOn >= from ? addDays(r.lastGeneratedOn, 1) : from;
     for (const date of occurrencesBetween(r, start, to)) {
-      out.push({ ruleId: r.id, date, description: r.description, amount: toDecimal(r.amount), type: r.type, accountId: r.accountId, destinationAccountId: r.destinationAccountId, categoryId: r.categoryId });
+      out.push({ ruleId: r.id, date, description: r.description, amount: toDecimal(r.amount), type: r.type, accountId: r.accountId, destinationAccountId: r.destinationAccountId, categoryId: r.categoryId, reminderDaysBefore: r.reminderDaysBefore, isVariable: r.isVariable });
     }
   }
   return out.sort((a, b) => a.date.getTime() - b.date.getTime());

@@ -14,7 +14,8 @@ por usuario.
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | **Sí** | Necesario para enviar el código de activación y la recuperación de contraseña. **Sin SMTP en producción, los usuarios nuevos no pueden activar su cuenta.** Sirve cualquier proveedor SMTP (Resend, Amazon SES, Postmark, SendGrid, Mailgun). |
 | `MAIL_OUTBOX_DIR` | No — no usar en producción | Sólo desarrollo y pruebas: guarda los correos como archivos en vez de enviarlos. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | No | Habilitan la conexión con Gmail. Registra `https://<dominio>/api/email/google/callback` como URI de redirección. |
-| `EMAIL_TOKEN_KEY` | Si usas Gmail | 32 bytes en base64 (`openssl rand -base64 32`). Cifra los tokens de correo. Si se pierde, los usuarios deben volver a conectar Gmail. Guárdala en el gestor de secretos, nunca en la base de datos. |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` | No | Habilitan la conexión con Outlook / Hotmail. Registra `https://<dominio>/api/email/microsoft/callback` como URI de redirección (plataforma Web). El secreto de cliente vence: renuévalo antes de su fecha. |
+| `EMAIL_TOKEN_KEY` | Si usas Gmail u Outlook | 32 bytes en base64 (`openssl rand -base64 32`). Cifra los tokens de correo. Si se pierde, los usuarios deben volver a conectar Gmail. Guárdala en el gestor de secretos, nunca en la base de datos. |
 | `NODE_ENV` | — | `production` (lo fija la plataforma). Activa cookies `Secure` y HSTS. |
 
 ## Opción A: Vercel + PostgreSQL administrado

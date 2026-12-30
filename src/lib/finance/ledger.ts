@@ -74,17 +74,34 @@ export function accountEffect(tx: LedgerEntry, accountId: string): Decimal {
   return effect;
 }
 
-/** Saldo = saldo inicial + Σ efectos de movimientos CONFIRMADOS. */
+export interface LedgerEntryWithDate extends LedgerEntry {
+  date?: Date;
+}
+
+/**
+ * Saldo de una cuenta.
+ *
+ * El saldo inicial es el saldo al INICIO del día de apertura (`openedOn`): los movimientos anteriores
+ * ya están incluidos en él. Por eso:
+ *   saldo(t) = saldo inicial − Σ efectos(fecha < apertura) + Σ efectos(fecha ≤ t)
+ * Con t ≥ apertura queda saldo inicial + movimientos desde la apertura; con t < apertura se
+ * reconstruye el saldo histórico hacia atrás. Los movimientos anteriores sí cuentan como ingreso o
+ * gasto de su periodo, pero nunca alteran dos veces el saldo.
+ */
 export function computeBalance(
   initialBalance: MoneyInput,
   accountId: string,
-  transactions: Iterable<LedgerEntry>,
-  options: { includePending?: boolean } = {},
+  transactions: Iterable<LedgerEntryWithDate>,
+  options: { includePending?: boolean; openedOn?: Date; asOf?: Date } = {},
 ): Decimal {
   let balance = toDecimal(initialBalance);
   for (const tx of transactions) {
     if (tx.status === "PENDING" && !options.includePending) continue;
-    balance = balance.plus(accountEffect(tx, accountId));
+    const effect = accountEffect(tx, accountId);
+    if (effect.isZero()) continue;
+    const t = tx.date?.getTime();
+    if (options.openedOn && t !== undefined && t < options.openedOn.getTime()) balance = balance.minus(effect);
+    if (!options.asOf || t === undefined || t <= options.asOf.getTime()) balance = balance.plus(effect);
   }
   return balance;
 }

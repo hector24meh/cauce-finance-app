@@ -2,9 +2,12 @@ import "server-only";
 import { addDays, monthKeysBetween, toISODate } from "@/lib/dates";
 import { Decimal, toDecimal, ZERO } from "@/lib/money";
 import { db } from "@/lib/db";
-import { dailyNetEffects, monthlyNetEffectsByAccount, monthlyPrincipalByDebt } from "@/repositories/ledger-repository";
+import { dailyNetEffects, monthlyNetEffectsByAccount, monthlyPrincipalByDebt, preOpeningEffects } from "@/repositories/ledger-repository";
 
-/** Saldo diario de un conjunto de cuentas entre dos fechas (saldo inicial + efectos acumulados). */
+/**
+ * Saldo diario de un conjunto de cuentas entre dos fechas. `initialBalance` debe ser el saldo base
+ * efectivo de la cuenta (saldo inicial − movimientos anteriores a la apertura).
+ */
 export async function dailyBalanceSeries(
   userId: string,
   accounts: { id: string; initialBalance: Decimal }[],
@@ -41,21 +44,32 @@ export interface NetWorthPoint {
  * saldos de cuentas (activos; tarjetas en negativo = pasivo) − saldos insolutos de deudas.
  */
 export async function netWorthHistory(userId: string, from: Date, to: Date): Promise<NetWorthPoint[]> {
-  const [accounts, debts, effects, principal] = await Promise.all([
+  const [accounts, debts, effects, principal, preOpening] = await Promise.all([
     db.account.findMany({ where: { userId }, select: { id: true, type: true, initialBalance: true, openedOn: true } }),
     db.debt.findMany({ where: { userId }, select: { id: true, originalAmount: true, startDate: true } }),
     monthlyNetEffectsByAccount(userId, to),
     monthlyPrincipalByDebt(userId, to),
+    preOpeningEffects(userId),
   ]);
   const months = monthKeysBetween(from, to);
   const firstMonth = months[0];
-  // El saldo inicial cuenta desde el mes de apertura de la cuenta.
+  // Cada cuenta aporta desde su primer dato conocido (apertura o movimiento más antiguo). Su base es el
+  // saldo base efectivo: saldo inicial − movimientos anteriores a la apertura (ya incluidos en él).
+  const firstEffectMonth = new Map<string, string>();
+  for (const e of effects) if (!firstEffectMonth.has(e.accountId) || e.month < firstEffectMonth.get(e.accountId)!) firstEffectMonth.set(e.accountId, e.month);
   const running = new Map(accounts.map((a) => [a.id, ZERO]));
-  const openingMonth = new Map(accounts.map((a) => [a.id, toISODate(a.openedOn).slice(0, 7)]));
+  const openingMonth = new Map(
+    accounts.map((a) => {
+      const opened = toISODate(a.openedOn).slice(0, 7);
+      const first = firstEffectMonth.get(a.id);
+      return [a.id, first && first < opened ? first : opened];
+    }),
+  );
   const pendingOpening = new Map<string, Decimal>();
   for (const a of accounts) {
-    if (openingMonth.get(a.id)! < firstMonth) running.set(a.id, toDecimal(a.initialBalance));
-    else pendingOpening.set(a.id, toDecimal(a.initialBalance));
+    const base = toDecimal(a.initialBalance).minus(preOpening.get(a.id)?.cleared ?? ZERO);
+    if (openingMonth.get(a.id)! < firstMonth) running.set(a.id, base);
+    else pendingOpening.set(a.id, base);
   }
   const effectsByMonth = new Map<string, { accountId: string; total: Decimal }[]>();
   for (const e of effects) {

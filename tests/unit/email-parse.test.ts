@@ -151,3 +151,20 @@ describe("aviso incompleto", () => {
     expect(r).toMatchObject({ kind: "transaction", direction: "TRANSFER", flow: "in", amount: null, confidence: 20 });
   });
 });
+
+describe("avisos que no son movimientos", () => {
+  const at = new Date("2026-12-29T15:18:00Z");
+  it("descarta cambios de límite de crédito", () => {
+    const r = parseNotification({ from: "hola@nu.com.mx", subject: "Cambiaste el límite de tu tarjeta", text: "Hola, Juan Carlos: Aumentaste tu línea de crédito el 29/12/2026 a las 09:18, por lo que el nuevo límite de tu tarjeta con terminación 1234 es de $28,000.00.", receivedAt: at });
+    expect(r).toMatchObject({ kind: "ignore", ignoreReason: "Cambio de límite de crédito", snippet: "" });
+    const body = parseNotification({ from: "hola@nu.com.mx", subject: "Aviso", text: "Disminuiste tu línea de crédito; el nuevo límite es de $20,000.00.", receivedAt: at });
+    expect(body.kind).toBe("ignore");
+  });
+  it("descarta boletines publicitarios sin monto, pero no avisos reales con pie de baja", () => {
+    expect(parseNotification({ from: "avisos@bbva.mx", subject: "Tap to Pay en iPhone", text: "¿No puedes ver bien este correo? Haz clic aquí. Haz tus compras con tu iPhone en cualquier terminal. Darte de baja.", receivedAt: at })).toMatchObject({ kind: "ignore", ignoreReason: "Promoción" });
+    expect(parseNotification({ from: "avisos@bbva.mx", subject: "Compra con tu tarjeta", text: "Realizaste una compra por $250.00 en FARMACIA. Si quieres dejar de recibir estos avisos, configúralos en tu app.", receivedAt: at })).toMatchObject({ kind: "transaction", amount: "250.00" });
+  });
+  it("el pago a tarjeta sigue detectándose aunque mencione la línea de crédito", () => {
+    expect(parseNotification({ from: "hola@nu.com.mx", subject: "¡Recibimos tu pago!", text: "Recibimos el pago que hiciste a tu tarjeta de crédito Nu por: $500.00 Esta cantidad ya está disponible en tu línea de crédito.", receivedAt: at }).direction).toBe("CARD_PAYMENT");
+  });
+});

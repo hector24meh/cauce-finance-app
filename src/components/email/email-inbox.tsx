@@ -1,17 +1,20 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
-import { AlertTriangle, Check, ClipboardPaste, Copy, Loader2, Mail, RefreshCw, RotateCcw, Unplug, Upload, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ClipboardPaste, Copy, History, Loader2, Mail, RefreshCw, RotateCcw, Unplug, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { FormRow } from "@/components/shared/form-row";
 import { SelectField } from "@/components/shared/select-field";
-import { disconnectEmailAction, pasteEmailAction, registerEmailAction, registerManyEmailAction, setEmailStatusAction, syncEmailAction } from "@/features/email/actions";
+import { disconnectEmailAction, markEmailDuplicateAction, pasteEmailAction, registerEmailAction, registerManyEmailAction, setConnectionSyncAction, setEmailStatusAction, syncEmailAction } from "@/features/email/actions";
+import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { CategoryOptionDTO } from "@/types/dto";
@@ -20,52 +23,109 @@ import type { CategoryOptionDTO } from "@/types/dto";
 
 export interface ConnectionDTO {
   id: string;
+  provider: "GMAIL" | "OUTLOOK";
   emailAddress: string;
   status: "ACTIVE" | "ERROR";
   lastError: string | null;
   lastSyncAt: string | null;
+  syncEnabled: boolean;
 }
 
-export function ConnectionPanel({ connections, configured, timeZone }: { connections: ConnectionDTO[]; configured: boolean; timeZone: string }) {
+const PROVIDER_META = {
+  GMAIL: { label: "Gmail", start: "/api/email/google/start", env: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"], revoke: "Se revoca el acceso en Google y se borra el token." },
+  OUTLOOK: { label: "Outlook", start: "/api/email/microsoft/start", env: ["MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_SECRET"], revoke: "Se borra el token de Cauce. Microsoft no permite revocarlo por la app: retira también el permiso en account.live.com/consent/Manage." },
+} as const;
+
+export function ConnectionPanel({
+  connections,
+  configured,
+  timeZone,
+  from,
+}: {
+  connections: ConnectionDTO[];
+  configured: { GMAIL: boolean; OUTLOOK: boolean };
+  timeZone: string;
+  /** Desde el asistente de bienvenida: al autorizar se regresa a él. */
+  from?: "bienvenida";
+}) {
   const [pending, start] = useTransition();
   const [disconnecting, setDisconnecting] = useState<ConnectionDTO | null>(null);
+  const [deleteData, setDeleteData] = useState(false);
+  const startUrl = (p: keyof typeof PROVIDER_META) => `${PROVIDER_META[p].start}${from ? `?desde=${from}` : ""}`;
   const run = (fn: () => Promise<{ ok: boolean; message?: string; error?: string }>) => start(async () => { const r = await fn(); if (r.ok) toast.success(r.message); else toast.error(r.error); });
-  if (!configured) {
+  const available = (["OUTLOOK", "GMAIL"] as const).filter((p) => configured[p]);
+  if (!available.length && !connections.length) {
     return (
       <div className="space-y-2 text-sm">
-        <p className="text-muted-foreground">La conexión con Gmail no está habilitada en este servidor. Para activarla, el administrador debe configurar <code className="rounded bg-secondary px-1">GOOGLE_CLIENT_ID</code>, <code className="rounded bg-secondary px-1">GOOGLE_CLIENT_SECRET</code> y <code className="rounded bg-secondary px-1">EMAIL_TOKEN_KEY</code> (ver README).</p>
+        <p className="text-muted-foreground">La conexión automática no está habilitada en este servidor. Para activarla con Outlook configura <code className="rounded bg-secondary px-1">MICROSOFT_CLIENT_ID</code> y <code className="rounded bg-secondary px-1">MICROSOFT_CLIENT_SECRET</code>; con Gmail, <code className="rounded bg-secondary px-1">GOOGLE_CLIENT_ID</code> y <code className="rounded bg-secondary px-1">GOOGLE_CLIENT_SECRET</code>. Ambas requieren <code className="rounded bg-secondary px-1">EMAIL_TOKEN_KEY</code> (ver README).</p>
         <p className="text-muted-foreground">Mientras tanto puedes subir correos exportados (.eml) o pegar su contenido.</p>
       </div>
     );
   }
   return (
     <div className="space-y-3">
-      {connections.map((c) => (
-        <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-md border px-4 py-3">
-          <Mail className="size-4 text-muted-foreground" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium">{c.emailAddress}</p>
-            <p className={cn("text-xs", c.status === "ERROR" ? "text-negative" : "text-muted-foreground")}>
-              {c.status === "ERROR" ? c.lastError : c.lastSyncAt ? `Última sincronización: ${formatDateTime(new Date(c.lastSyncAt), timeZone)}` : "Aún sin sincronizar"}
-            </p>
+      {connections.map((c) => {
+        const meta = PROVIDER_META[c.provider];
+        return (
+          <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-md border px-4 py-3">
+            <Mail className="size-4 text-muted-foreground" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-2 truncate text-sm font-medium">{c.emailAddress} <Badge variant="outline">{meta.label}</Badge></p>
+              <p className={cn("text-xs", c.status === "ERROR" ? "text-negative" : "text-muted-foreground")}>
+                {c.status === "ERROR" ? `${c.lastError ?? "La autorización expiró"}. Vuelve a conectar para reanudar.` : c.lastSyncAt ? `Última sincronización: ${formatDateTime(new Date(c.lastSyncAt), timeZone)}` : "Aún sin sincronizar"}
+                {c.status !== "ERROR" && !c.syncEnabled && " · sincronización automática en pausa"}
+              </p>
+            </div>
+            {c.status !== "ERROR" && (
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Switch checked={c.syncEnabled} disabled={pending} onCheckedChange={(v) => run(() => setConnectionSyncAction(c.id, v))} aria-label={`Sincronización automática de ${c.emailAddress}`} />
+                Automática
+              </label>
+            )}
+            {c.status === "ERROR" ? (
+              <Button asChild size="sm"><a href={startUrl(c.provider)}>Volver a conectar</a></Button>
+            ) : (
+              <>
+                <Button size="sm" variant="outline" disabled={pending} onClick={() => run(() => syncEmailAction(c.id))}>{pending ? <Loader2 className="animate-spin" /> : <RefreshCw />} Sincronizar</Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" variant="outline" disabled={pending}><History /> Revisar anteriores <ChevronDown /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Busca avisos y recibos de nómina que aún no estén en Cauce. Puede tardar un par de minutos.</DropdownMenuLabel>
+                    <DropdownMenuItem onSelect={() => run(() => syncEmailAction(c.id, 90))}>Últimos 90 días</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => run(() => syncEmailAction(c.id, 365))}>Último año</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => setDisconnecting(c)}><Unplug /> Desconectar</Button>
           </div>
-          {c.status === "ERROR" ? (
-            <Button asChild size="sm"><a href="/api/email/google/start">Volver a conectar</a></Button>
-          ) : (
-            <Button size="sm" variant="outline" disabled={pending} onClick={() => run(() => syncEmailAction(c.id))}>{pending ? <Loader2 className="animate-spin" /> : <RefreshCw />} Sincronizar</Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => setDisconnecting(c)}><Unplug /> Desconectar</Button>
-        </div>
-      ))}
-      <Button asChild variant={connections.length ? "outline" : "default"}><a href="/api/email/google/start"><Mail /> {connections.length ? "Conectar otra cuenta de Gmail" : "Conectar Gmail (sólo lectura)"}</a></Button>
-      <p className="text-xs text-muted-foreground">Cauce sólo busca correos de remitentes bancarios conocidos, nunca envía ni modifica correos, y guarda el acceso cifrado. Puedes revocarlo aquí o desde tu cuenta de Google.</p>
+        );
+      })}
+      <div className="flex flex-wrap gap-2">
+        {available.map((p) => (
+          <Button key={p} asChild variant={connections.length ? "outline" : "default"}>
+            <a href={startUrl(p)}><Mail /> {connections.some((c) => c.provider === p) ? `Conectar otra cuenta de ${PROVIDER_META[p].label}` : `Conectar ${PROVIDER_META[p].label} (sólo lectura)`}</a>
+          </Button>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">Cauce sólo descarga avisos de remitentes bancarios conocidos y recibos de nómina (CFDI en XML); en Outlook revisa remitente y asunto de los correos nuevos para identificarlos. Nunca envía ni modifica correos y guarda el acceso cifrado.</p>
       <ConfirmDialog
         open={!!disconnecting}
-        onOpenChange={(o) => !o && setDisconnecting(null)}
+        onOpenChange={(o) => { if (!o) { setDisconnecting(null); setDeleteData(false); } }}
         title={`¿Desconectar ${disconnecting?.emailAddress}?`}
-        description="Se revoca el acceso en Google y se borra el token. Las notificaciones ya registradas se conservan."
+        description={
+          <span className="block space-y-3">
+            <span className="block">{disconnecting ? PROVIDER_META[disconnecting.provider].revoke : ""} Los movimientos que ya registraste se conservan.</span>
+            <label className="flex items-start gap-2 text-foreground">
+              <Checkbox checked={deleteData} onCheckedChange={(v) => setDeleteData(v === true)} className="mt-0.5" />
+              <span>Borrar también los avisos descargados de esta cuenta</span>
+            </label>
+          </span>
+        }
         confirmLabel="Desconectar"
-        onConfirm={async () => { const r = await disconnectEmailAction(disconnecting!.id); if (r.ok) toast.success(r.message); else toast.error(r.error); return r.ok; }}
+        onConfirm={async () => { const r = await disconnectEmailAction(disconnecting!.id, deleteData); if (r.ok) toast.success(r.message); else toast.error(r.error); return r.ok; }}
       />
     </div>
   );
@@ -291,9 +351,13 @@ export function EmailInbox({ rows, accounts, categories }: { rows: InboxRowDTO[]
                   )}
                 </div>
               )}
-              {editable && TYPE_HINT[d.type] && <p className="text-xs text-muted-foreground">{TYPE_HINT[d.type]}</p>}
+              {editable && (r.bank === "Nómina" && d.type === "INCOME"
+                ? <p className="text-xs text-muted-foreground">Recibo de nómina timbrado ante el SAT: se registra como ingreso <span className="font-medium text-foreground">confirmado</span> por el neto pagado, con el desglose de percepciones y deducciones en las notas.</p>
+                : TYPE_HINT[d.type] && <p className="text-xs text-muted-foreground">{TYPE_HINT[d.type]}</p>)}
               {r.duplicates.length > 0 && r.status === "PENDING_REVIEW" && (
-                <p className="flex items-center gap-1.5 text-xs text-warning"><Copy className="size-3.5" /> Posible duplicado de “{r.duplicates[0].description}” ({formatDate(r.duplicates[0].date)}, {formatMoney(r.duplicates[0].amount)}). Puedes registrarla de todos modos o ignorarla.</p>
+                <p className="flex items-center gap-1.5 text-xs text-warning"><Copy className="size-3.5" /> Posible duplicado de “{r.duplicates[0].description}” ({formatDate(r.duplicates[0].date)}, {formatMoney(r.duplicates[0].amount)}).
+                  <Button size="sm" variant="link" className="h-auto p-0 text-xs" disabled={pending} onClick={() => run(() => markEmailDuplicateAction(r.id, r.duplicates[0].id))}>Es el mismo movimiento</Button>
+                  <span className="text-muted-foreground">o regístrala de todos modos.</span></p>
               )}
               {r.status === "UNPARSED" && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><AlertTriangle className="size-3.5" /> No se encontró monto o tipo de movimiento; complétalos para registrarla.</p>}
             </li>

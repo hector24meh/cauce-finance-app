@@ -67,6 +67,7 @@ export const PRIORITY_LABEL = { HIGH: "Alta", MEDIUM: "Media", LOW: "Baja" } as 
 
 export const NOTIFICATION_TYPE_LABEL = {
   UPCOMING_PAYMENT: "Próximos pagos recurrentes",
+  UPCOMING_INCOME: "Próximos ingresos (nómina)",
   BUDGET_EXCEEDED: "Presupuesto excedido",
   BUDGET_THRESHOLD: "Presupuesto cerca del límite",
   CARD_DUE: "Vencimiento de tarjetas",

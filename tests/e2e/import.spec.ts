@@ -6,10 +6,14 @@ test("importa un estado de cuenta CSV de punta a punta y lo revierte", async ({ 
   await page.goto("/cuentas");
   await page.getByRole("button", { name: "Crear primera cuenta" }).click();
   await page.getByLabel("Nombre").fill("Banco Importado");
+  // Saldo inicial al 1 de enero: los movimientos importados (marzo) son posteriores y sí lo modifican.
+  await page.getByLabel("Fecha del saldo").fill("2026-01-01");
   await page.getByRole("button", { name: "Crear cuenta" }).click();
   await expectToast(page, "Cuenta creada");
 
   await page.goto("/transacciones/importar");
+  // Esperar a que la página esté hidratada: antes de eso, el selector de archivos aún no tiene manejador.
+  await page.waitForLoadState("networkidle");
   const csv = ["Fecha,Concepto,Monto", "05/03/2026,Walmart Supercenter,-845.30", "06/03/2026,Nómina empresa,15000", "06/03/2026,Nómina empresa,15000", "07/03/2026,Netflix,-299", "08/03/2026,Transferencia SPEI 123456,-500"].join("\n");
   await page.getByLabel("Seleccionar archivo").setInputFiles({ name: "estado.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(page.getByText("estado.csv · 5 filas")).toBeVisible();

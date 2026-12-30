@@ -4,6 +4,7 @@ import { db, type TxClient } from "@/lib/db";
 
 export const NOTIFICATION_TYPES: NotificationType[] = [
   "UPCOMING_PAYMENT",
+  "UPCOMING_INCOME",
   "BUDGET_EXCEEDED",
   "BUDGET_THRESHOLD",
   "CARD_DUE",

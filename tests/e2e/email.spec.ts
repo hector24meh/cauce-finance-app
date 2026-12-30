@@ -30,7 +30,11 @@ test("bandeja de notificaciones: subir, pegar, revisar y registrar", async ({ pa
   await expect(page.getByText("•••• 1234")).toBeVisible();
 
   // Un código de seguridad pegado se descarta
-  await page.getByRole("button", { name: "Pegar correo" }).click();
+  // La carga recarga la página: se reintenta el clic hasta que la página termine de hidratarse.
+  await expect(async () => {
+    await page.getByRole("button", { name: "Pegar correo" }).click();
+    await expect(page.getByLabel("Remitente")).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 20_000 });
   await page.getByLabel("Remitente").fill("alertas@bbva.mx");
   await page.getByLabel("Asunto").fill("Tu código de seguridad");
   await page.getByLabel("Contenido").fill("Tu código de seguridad es 123456. No compartas este código.");
@@ -50,7 +54,7 @@ test("bandeja de notificaciones: subir, pegar, revisar y registrar", async ({ pa
   await expect(page.getByText(/Pendiente ·/)).toBeVisible();
 });
 
-test("registro con la casilla de correo lleva a la bandeja tras verificar", async ({ page }) => {
+test("registro con la casilla de correo lleva al asistente y recuerda la conexión del correo", async ({ page }) => {
   await registerFreshUser(page, "sync", { wantsEmailSync: true });
-  await expect(page.getByText("¡Tu cuenta está activa! Pediste detectar tus compras desde tu correo.")).toBeVisible();
+  await expect(page.getByText(/Pediste detectar tus compras desde tu correo/)).toBeVisible();
 });

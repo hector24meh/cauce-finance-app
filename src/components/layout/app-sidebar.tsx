@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/sidebar";
 import { LogoMark } from "@/components/layout/logo";
 import { NAVIGATION, SETTINGS_NAV, type NavItem } from "@/config/navigation";
+import { HelpMenu } from "@/components/tour/help-menu";
 
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -29,7 +30,7 @@ function NavLink({ item, pathname }: { item: NavItem; pathname: string }) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={active} tooltip={item.title}>
-        <Link href={item.href} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)}>
+        <Link href={item.href} data-tour={`nav-${item.href === "/" ? "inicio" : item.href.slice(1).split("/")[0]}`} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)}>
           <item.icon aria-hidden />
           <span>{item.title}</span>
         </Link>
@@ -68,6 +69,7 @@ export function AppSidebar() {
       </SidebarContent>
       <SidebarFooter className="border-t border-sidebar-border">
         <SidebarMenu>
+          <HelpMenu />
           <NavLink item={SETTINGS_NAV} pathname={pathname} />
         </SidebarMenu>
       </SidebarFooter>

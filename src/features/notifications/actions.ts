@@ -17,7 +17,7 @@ export async function markNotificationsReadAction(ids?: string[]): Promise<Actio
 
 const prefSchema = z.array(
   z.object({
-    type: z.enum(["UPCOMING_PAYMENT", "BUDGET_EXCEEDED", "BUDGET_THRESHOLD", "CARD_DUE", "LOAN_PAYMENT", "GOAL_ACHIEVED", "UNUSUAL_EXPENSE", "LOW_BALANCE_PROJECTED"]),
+    type: z.enum(["UPCOMING_PAYMENT", "UPCOMING_INCOME", "BUDGET_EXCEEDED", "BUDGET_THRESHOLD", "CARD_DUE", "LOAN_PAYMENT", "GOAL_ACHIEVED", "UNUSUAL_EXPENSE", "LOW_BALANCE_PROJECTED"]),
     enabled: z.boolean(),
     leadDays: z.coerce.number().int().min(0).max(30),
   }),

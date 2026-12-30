@@ -1,34 +1,26 @@
 import Link from "next/link";
-import { CreditCard, Landmark, Repeat } from "lucide-react";
 import { BarList } from "@/components/charts/bar-list";
 import { GoalProgressBar } from "@/components/goals/goal-progress-bar";
 import { Section } from "@/components/shared/kpi";
 import { GOAL_STATUS } from "@/config/labels";
-import { formatDate, formatMoney, formatPercent } from "@/lib/format";
+import { formatMoney, formatPercent } from "@/lib/format";
 import { percentOf } from "@/lib/money";
 import type { ResolvedPeriod } from "@/lib/period";
 import { currentMonthBudgetStatus } from "@/services/budget-service";
 import { listGoalsWithProgress } from "@/services/goal-service";
-import { upcomingObligations } from "@/services/obligations-service";
 import { cn } from "@/lib/utils";
 
-const KIND_ICON = { card: CreditCard, loan: Landmark, recurring: Repeat } as const;
-
-/** Presupuesto vs. real, progreso de metas y próximos pagos. Server Component. */
+/** Presupuesto vs. real y progreso de metas (dos secciones para la cuadrícula del inicio). Server Component. */
 export async function DashboardPlanning({ userId, period, today }: { userId: string; period: ResolvedPeriod; today: Date }) {
   const budgetYear = period.kind === "month" ? period.from.getUTCFullYear() : today.getUTCFullYear();
   const budgetMonth = period.kind === "month" ? period.from.getUTCMonth() + 1 : today.getUTCMonth() + 1;
-  const [budget, goals, obligations] = await Promise.all([
-    currentMonthBudgetStatus(userId, budgetYear, budgetMonth, today),
-    listGoalsWithProgress(userId, today),
-    upcomingObligations(userId, today, 30),
-  ]);
+  const [budget, goals] = await Promise.all([currentMonthBudgetStatus(userId, budgetYear, budgetMonth, today), listGoalsWithProgress(userId, today)]);
   const activeGoals = goals.filter((g) => g.status !== "ACHIEVED").slice(0, 4);
 
   return (
-    <div className="grid gap-6 xl:grid-cols-3">
+    <>
       <Section
-        title="Presupuesto vs. gasto real"
+        title="Presupuesto del mes"
         description={budget ? `${budget.budget.name} · ${formatPercent(budget.overall.usedPct, { digits: 0 })} utilizado` : "Mes del periodo seleccionado"}
         actions={<Link href="/presupuestos" className="text-xs font-medium text-primary hover:underline">Ver</Link>}
       >
@@ -73,30 +65,6 @@ export async function DashboardPlanning({ userId, period, today }: { userId: str
         )}
       </Section>
 
-      <Section title="Próximos pagos y obligaciones" description="Siguientes 30 días">
-        {obligations.length === 0 ? (
-          <p className="py-6 text-sm text-muted-foreground">Sin pagos programados.</p>
-        ) : (
-          <ul className="-my-2 divide-y">
-            {obligations.slice(0, 7).map((o) => {
-              const Icon = KIND_ICON[o.kind];
-              const overdue = o.date < today;
-              return (
-                <li key={o.key}>
-                  <Link href={o.href} className="flex items-center gap-3 py-2.5 hover:opacity-80">
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary"><Icon className="size-4 text-muted-foreground" aria-hidden /></span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{o.title}</span>
-                      <span className={cn("block truncate text-xs", overdue ? "text-negative" : "text-muted-foreground")}>{formatDate(o.date)} · {o.detail}</span>
-                    </span>
-                    <span className="shrink-0 text-sm font-medium tabular">{formatMoney(o.amount)}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Section>
-    </div>
+    </>
   );
 }

@@ -15,3 +15,13 @@ test("navegación móvil: el sidebar se abre como panel y navega", async ({ page
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+test("asistente de bienvenida en móvil: sin desbordamiento y con navegación visible", async ({ page }) => {
+  const { registerFreshUser } = await import("./helpers");
+  await registerFreshUser(page, "movil");
+  await expect(page.getByRole("heading", { level: 1, name: "¿Cómo deseas comenzar a administrar tus finanzas?" })).toBeVisible();
+  await page.getByRole("radio", { name: /Empezar desde hoy/ }).click();
+  await expect(page.getByRole("button", { name: "Continuar" })).toBeInViewport();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+});

@@ -5,7 +5,7 @@ import { parseISODate } from "@/lib/dates";
 import { availableCredit, creditUtilization, debtFromLedgerBalance } from "@/lib/finance/credit-card";
 import { isLiabilityAccount, isLiquidAccount } from "@/lib/finance/ledger";
 import { Decimal, toDecimal, ZERO } from "@/lib/money";
-import { netEffectsByAccount } from "@/repositories/ledger-repository";
+import { netEffectsByAccount, preOpeningEffects } from "@/repositories/ledger-repository";
 import { audit } from "@/services/audit-service";
 import type { AccountInput } from "@/schemas/account";
 import { DomainError } from "@/types/action";
@@ -21,6 +21,11 @@ export interface AccountWithBalance {
   currency: string;
   openedOn: Date;
   initialBalance: Decimal;
+  /**
+   * Saldo base efectivo = saldo inicial − movimientos anteriores a la apertura (ya incluidos en él).
+   * Es el punto de partida correcto para reconstruir saldos en cualquier fecha.
+   */
+  effectiveInitial: Decimal;
   /** Saldo confirmado (libro mayor). Para tarjetas, negativo = adeudo. */
   balance: Decimal;
   /** Saldo incluyendo movimientos pendientes. */
@@ -43,17 +48,20 @@ export async function listAccountsWithBalances(
   userId: string,
   options: { includeArchived?: boolean; asOf?: Date } = {},
 ): Promise<AccountWithBalance[]> {
-  const [accounts, effects] = await Promise.all([
+  const [accounts, effects, preOpening] = await Promise.all([
     db.account.findMany({
       where: { userId, ...(options.includeArchived ? {} : { status: "ACTIVE" }) },
       include: { creditCard: true },
       orderBy: [{ status: "asc" }, { type: "asc" }, { name: "asc" }],
     }),
     netEffectsByAccount(userId, options.asOf),
+    preOpeningEffects(userId),
   ]);
   return accounts.map((a) => {
     const e = effects.get(a.id) ?? { cleared: ZERO, pending: ZERO };
-    const balance = toDecimal(a.initialBalance).plus(e.cleared);
+    const pre = preOpening.get(a.id) ?? { cleared: ZERO, pending: ZERO };
+    const effectiveInitial = toDecimal(a.initialBalance).minus(pre.cleared);
+    const balance = effectiveInitial.plus(e.cleared);
     return {
       id: a.id,
       name: a.name,
@@ -65,8 +73,10 @@ export async function listAccountsWithBalances(
       currency: a.currency,
       openedOn: a.openedOn,
       initialBalance: toDecimal(a.initialBalance),
+      effectiveInitial,
       balance,
-      projectedBalance: balance.plus(e.pending),
+      // Los pendientes anteriores a la apertura también se consideran ya incluidos en el saldo inicial.
+      projectedBalance: balance.plus(e.pending).minus(pre.pending),
       isLiquid: isLiquidAccount(a.type),
       isLiability: isLiabilityAccount(a.type),
       creditCard: a.creditCard

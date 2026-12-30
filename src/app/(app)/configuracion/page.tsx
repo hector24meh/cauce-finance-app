@@ -10,6 +10,7 @@ import { ScoreConfigForm } from "@/components/settings/score-config-form";
 import { db } from "@/lib/db";
 import { mergeScoreConfig } from "@/lib/finance/health-score";
 import Link from "next/link";
+import { FinancialProfile } from "@/components/settings/financial-profile";
 
 export const metadata: Metadata = { title: "Configuración" };
 
@@ -22,10 +23,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   ]);
   return (
     <>
-      <PageHeader title="Configuración" description="Perfil, seguridad, catálogos y preferencias." />
+      <PageHeader title="Configuración" description="Perfil, perfil financiero, catálogos, avisos y seguridad." />
       <Tabs defaultValue={tab}>
         <TabsList className="mb-5">
           <TabsTrigger value="perfil">Perfil</TabsTrigger>
+          <TabsTrigger value="financiero">Perfil financiero</TabsTrigger>
           <TabsTrigger value="categorias">Categorías</TabsTrigger>
           <TabsTrigger value="score">Health Score</TabsTrigger>
           <TabsTrigger value="avisos">Notificaciones</TabsTrigger>
@@ -33,6 +35,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </TabsList>
         <TabsContent value="perfil">
           <Section title="Perfil" description="Datos básicos y regionalización."><ProfileForm name={user.name} email={user.email} timezone={user.timezone} /></Section>
+        </TabsContent>
+        <TabsContent value="financiero">
+          <Section title="Perfil financiero" description="Lo que configuraste al empezar. Cambia cualquier dato cuando quieras.">
+            <FinancialProfile tourSeen={!!user.tourCompletedAt || !!user.tourDismissedAt} />
+          </Section>
         </TabsContent>
         <TabsContent value="categorias">
           <CategoryManager

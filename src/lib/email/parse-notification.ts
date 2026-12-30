@@ -85,12 +85,17 @@ const IGNORE_SUBJECT: [RegExp, string][] = [
   [/estado de cuenta/, "Estado de cuenta disponible"],
   [/promocion|oferta|aprovecha|beneficio|meses sin intereses|cashback|preaprobad|regalo/, "Promoción"],
   [/aviso de privacidad|terminos y condiciones/, "Aviso legal"],
+  [/limite de (tu )?(tarjeta|credito)|linea de credito|aumento de linea/, "Cambio de límite de crédito"],
 ];
 /** Descartes en el cuerpo, sólo si no hay señales de movimiento. */
 const IGNORE_BODY: [RegExp, string][] = [
   [/(tu )?codigo (de (seguridad|verificacion|acceso) )?es:? ?\d{4,8}|no compartas este codigo/, "Código de seguridad"],
   [/detectamos un inicio de sesion|iniciaste sesion|nuevo dispositivo/, "Aviso de acceso"],
+  [/(aumentaste|disminuiste|cambiaste) (tu |el )?(linea de credito|limite)/, "Cambio de límite de crédito"],
 ];
+
+/** Marcas de boletín o publicidad: si además no hay monto, el correo no es un movimiento. */
+const NEWSLETTER_RE = /no puedes ver bien este correo|ver (este correo )?en (tu )?navegador|darte de baja|dejar de recibir|cancelar (tu )?suscripcion/;
 
 const CARD_PAYMENT_RE = /(recibimos (el|tu) pago|pago (que hiciste )?a tu tarjeta|pago (recibido|aplicado) (a|en) tu tarjeta|gracias por tu pago)/;
 const INCOME_RE = /(recibiste|te (enviaron|depositaron|transfirieron)|hizo una transferencia a tu|deposito (recibido|a tu cuenta)|abono (a tu cuenta|recibido)|ingreso a tu cuenta|transferencia recibida|pago de nomina|nomina depositada|reembolso|devolucion)/;
@@ -226,6 +231,7 @@ export function parseNotification(input: EmailInput, timeZone = "America/Mexico_
   const amount = findAmount(all);
   const flow = cardPayment || incoming ? "in" : outgoing ? "out" : null;
   if (!flow && !amount) return { ...base, kind: "ignore", ignoreReason: "Sin movimiento detectable" };
+  if (!amount && NEWSLETTER_RE.test(folded)) return { ...base, kind: "ignore", ignoreReason: "Promoción", snippet: "" };
 
   // El tipo y la contraparte se determinan aunque falte el monto (el usuario lo completa en la bandeja).
   const merchant = cardPayment ? null : findCounterparty(all);

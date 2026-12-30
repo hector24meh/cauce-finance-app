@@ -129,7 +129,7 @@ export async function getDashboard(userId: string, period: ResolvedPeriod, today
   // Evolución del saldo disponible: cuentas líquidas (o la cuenta filtrada) durante el periodo.
   const scope = accounts.filter((a) => (period.accountId ? a.id === period.accountId : a.isLiquid));
   const balanceFrom = diffDays(period.from, period.asOf) < 29 ? addDays(period.asOf, -29) : period.from;
-  const balanceSeries = await dailyBalanceSeries(userId, scope.map((a) => ({ id: a.id, initialBalance: a.initialBalance })), balanceFrom, period.asOf);
+  const balanceSeries = await dailyBalanceSeries(userId, scope.map((a) => ({ id: a.id, initialBalance: a.effectiveInitial })), balanceFrom, period.asOf);
 
   return {
     kpis,
@@ -145,3 +145,39 @@ export async function getDashboard(userId: string, period: ResolvedPeriod, today
 }
 
 export type DashboardData = Awaited<ReturnType<typeof getDashboard>>;
+
+/** Lo que aún no se refleja en el resumen: movimientos pendientes y avisos de correo por revisar. */
+export async function pendingWork(userId: string) {
+  const [pending, inbox] = await Promise.all([
+    db.transaction.groupBy({ by: ["type"], where: { userId, status: "PENDING" }, _count: true, _sum: { amount: true } }),
+    db.emailMessage.count({ where: { userId, status: { in: ["PENDING_REVIEW", "UNPARSED"] } } }),
+  ]);
+  const sumOf = (types: string[]) => pending.filter((p) => types.includes(p.type)).reduce((a, p) => a.plus(p._sum.amount?.toString() ?? "0"), ZERO);
+  return {
+    count: pending.reduce((a, p) => a + p._count, 0),
+    expense: moneyToString(sumOf(["EXPENSE"])),
+    income: moneyToString(sumOf(["INCOME", "REFUND"])),
+    inbox,
+  };
+}
+
+/** Últimos movimientos registrados (para el inicio). */
+export async function recentActivity(userId: string, limit = 6) {
+  const rows = await db.transaction.findMany({
+    where: { userId, status: { not: "VOID" } },
+    orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+    take: limit,
+    select: {
+      id: true,
+      date: true,
+      description: true,
+      amount: true,
+      type: true,
+      status: true,
+      account: { select: { name: true } },
+      destinationAccount: { select: { name: true } },
+      category: { select: { name: true, color: true } },
+    },
+  });
+  return rows.map((r) => ({ ...r, amount: moneyToString(r.amount) }));
+}

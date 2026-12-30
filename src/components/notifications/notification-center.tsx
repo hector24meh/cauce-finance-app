@@ -13,7 +13,7 @@ import { deleteReadNotificationsAction, markNotificationsReadAction, savePrefere
 import { cn } from "@/lib/utils";
 
 type PrefType = keyof typeof NOTIFICATION_TYPE_LABEL;
-const LEAD_TYPES: PrefType[] = ["UPCOMING_PAYMENT", "CARD_DUE", "LOAN_PAYMENT", "LOW_BALANCE_PROJECTED"];
+const LEAD_TYPES: PrefType[] = ["UPCOMING_PAYMENT", "UPCOMING_INCOME", "CARD_DUE", "LOAN_PAYMENT", "LOW_BALANCE_PROJECTED"];
 
 export function NotificationList({ items }: { items: (NotificationItem & { dateLabel: string })[] }) {
   const [pending, start] = useTransition();

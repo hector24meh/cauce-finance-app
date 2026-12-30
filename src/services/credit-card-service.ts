@@ -13,7 +13,7 @@ import {
 } from "@/lib/finance/credit-card";
 import { installmentSchedule, installmentStatusAt } from "@/lib/finance/installments";
 import { Decimal, sumBy, toDecimal, ZERO } from "@/lib/money";
-import { netEffectsByAccount } from "@/repositories/ledger-repository";
+import { netEffectsByAccount, preOpeningEffects } from "@/repositories/ledger-repository";
 
 const MAX_BACKFILL_STATEMENTS = 24;
 
@@ -57,8 +57,11 @@ export async function closeStatements(userId: string, today: Date): Promise<numb
       installments: { include: { transaction: { select: { date: true, amount: true, description: true } } } },
     },
   });
+  const preOpening = await preOpeningEffects(userId);
   let created = 0;
   for (const card of cards) {
+    // Saldo base efectivo: los movimientos anteriores a la apertura ya están en el saldo inicial.
+    const base = toDecimal(card.account.initialBalance).minus(preOpening.get(card.accountId)?.cleared ?? ZERO);
     const last = lastClosedCycle(today, card.statementDay, card.paymentDueDays);
     const cycles = [];
     let cycle = last;
@@ -69,7 +72,7 @@ export async function closeStatements(userId: string, today: Date): Promise<numb
     }
     for (const c of cycles.reverse()) {
       const effects = await netEffectsByAccount(userId, c.periodEnd);
-      const balance = toDecimal(card.account.initialBalance).plus(effects.get(card.accountId)?.cleared ?? ZERO);
+      const balance = base.plus(effects.get(card.accountId)?.cleared ?? ZERO);
       const debt = debtFromLedgerBalance(balance);
       const { unbilled, due } = plansAsOf(card.installments, c.periodEnd, c.dueDate);
       const req = paymentRequirement({ totalDebtAtCut: debt, unbilledInstallments: unbilled, installmentsDue: due, creditLimit: card.creditLimit });
@@ -95,6 +98,18 @@ export async function closeStatements(userId: string, today: Date): Promise<numb
   return created;
 }
 
+/**
+ * Los cortes que calcula Cauce son fotografías: si después llegan movimientos con fecha anterior
+ * (una importación o un estado de cuenta), los cortes desde esa fecha quedan desactualizados. Se
+ * borran los calculados (nunca los del banco) y se vuelven a generar con el libro mayor actual.
+ */
+export async function refreshComputedStatements(userId: string, accountIds: string[], from: Date): Promise<void> {
+  const cards = await db.creditCard.findMany({ where: { userId, accountId: { in: accountIds } }, select: { id: true } });
+  if (!cards.length) return;
+  await db.creditCardStatement.deleteMany({ where: { userId, creditCardId: { in: cards.map((c) => c.id) }, importBatchId: null, periodEnd: { gte: from } } });
+  await closeStatements(userId, new Date());
+}
+
 export type StatementStatus = "paid" | "minimum" | "pending" | "overdue" | "no_balance";
 
 export function statementStatus(s: { noInterestPayment: Decimal; minimumPayment: Decimal; dueDate: Date }, paidSinceCut: Decimal, today: Date): StatementStatus {
@@ -106,7 +121,7 @@ export function statementStatus(s: { noInterestPayment: Decimal; minimumPayment:
 
 export async function listCreditCards(userId: string, today: Date) {
   await closeStatements(userId, today);
-  const [cards, effects] = await Promise.all([
+  const [cards, effects, preOpening] = await Promise.all([
     db.creditCard.findMany({
       where: { userId },
       include: {
@@ -117,10 +132,11 @@ export async function listCreditCards(userId: string, today: Date) {
       orderBy: { account: { name: "asc" } },
     }),
     netEffectsByAccount(userId),
+    preOpeningEffects(userId),
   ]);
   return Promise.all(
     cards.map(async (card) => {
-      const balance = toDecimal(card.account.initialBalance).plus(effects.get(card.accountId)?.cleared ?? ZERO);
+      const balance = toDecimal(card.account.initialBalance).minus(preOpening.get(card.accountId)?.cleared ?? ZERO).plus(effects.get(card.accountId)?.cleared ?? ZERO);
       const debt = debtFromLedgerBalance(balance);
       const current = cycleFor(today, card.statementDay, card.paymentDueDays);
       const latest = card.statements[0] ?? null;

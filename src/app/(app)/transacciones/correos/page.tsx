@@ -5,7 +5,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConnectionPanel, EmailInbox, UploadPanel } from "@/components/email/email-inbox";
 import { Section } from "@/components/shared/kpi";
 import { PageHeader } from "@/components/shared/page-header";
-import { gmailConfigured } from "@/config/env";
+import { gmailConfigured, outlookConfigured } from "@/config/env";
 import { getUserContext } from "@/lib/auth/context";
 import { db } from "@/lib/db";
 import { toISODate } from "@/lib/dates";
@@ -27,7 +27,13 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
     db.emailMessage.groupBy({ by: ["status"], where: { userId: user.id }, _count: true }),
   ]);
   const count = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
-  const errorMessages: Record<string, string> = { cancelado: "Cancelaste la autorización de Google.", "estado-invalido": "La autorización no es válida o expiró; inténtalo de nuevo.", "no-configurado": "La conexión con Gmail no está configurada en el servidor." };
+  const errorMessages: Record<string, string> = {
+    cancelado: "Cancelaste la autorización.",
+    "estado-invalido": "La autorización no es válida o expiró; inténtalo de nuevo.",
+    "no-configurado-gmail": "La conexión con Gmail no está configurada en el servidor.",
+    "no-configurado-outlook": "La conexión con Outlook no está configurada en el servidor.",
+  };
+  const anyConfigured = gmailConfigured || outlookConfigured;
 
   return (
     <>
@@ -35,17 +41,17 @@ export default async function EmailPage({ searchParams }: { searchParams: Promis
       <PageHeader title="Notificaciones bancarias por correo" description="Cauce lee los avisos de compras, cargos y depósitos que te envía tu banco y los propone como movimientos. Nada se registra sin tu revisión." />
       {sp.bienvenida && (
         <p role="status" className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-4 py-2.5 text-sm">
-          ¡Tu cuenta está activa! Pediste detectar tus compras desde tu correo. {gmailConfigured ? "Conecta tu Gmail abajo para empezar." : "La conexión automática con Gmail aún no está habilitada en este servidor; mientras tanto puedes subir o pegar las notificaciones de tu banco."}
+          ¡Tu cuenta está activa! Pediste detectar tus compras desde tu correo. {anyConfigured ? "Conecta tu correo abajo para empezar." : "La conexión automática aún no está habilitada en este servidor; mientras tanto puedes subir o pegar las notificaciones de tu banco."}
         </p>
       )}
-      {sp.conectado && <p role="status" className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-4 py-2.5 text-sm">Gmail conectado. Se revisaron los últimos 30 días de notificaciones bancarias.</p>}
+      {sp.conectado && <p role="status" className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-4 py-2.5 text-sm">{sp.conectado === "outlook" ? "Outlook" : "Gmail"} conectado. Se revisaron los últimos 30 días de notificaciones bancarias.</p>}
       {sp.error && <p role="alert" className="mb-4 rounded-md border border-negative/40 bg-negative/10 px-4 py-2.5 text-sm">{errorMessages[sp.error] ?? sp.error}</p>}
       <div className="space-y-6">
         <div className="grid gap-6 lg:grid-cols-2">
-          <Section title="Conexión con Gmail" description="Acceso de sólo lectura limitado a remitentes bancarios.">
-            <ConnectionPanel configured={gmailConfigured} timeZone={user.timezone} connections={connections.map((c) => ({ id: c.id, emailAddress: c.emailAddress, status: c.status, lastError: c.lastError, lastSyncAt: c.lastSyncAt?.toISOString() ?? null }))} />
+          <Section title="Conexión automática" description="Outlook o Gmail, con acceso de sólo lectura; sólo se procesan avisos de bancos.">
+            <ConnectionPanel configured={{ GMAIL: gmailConfigured, OUTLOOK: outlookConfigured }} timeZone={user.timezone} connections={connections.map((c) => ({ id: c.id, provider: c.provider, emailAddress: c.emailAddress, status: c.status, lastError: c.lastError, lastSyncAt: c.lastSyncAt?.toISOString() ?? null, syncEnabled: c.syncEnabled }))} />
           </Section>
-          <Section title="Otros proveedores" description="Outlook, iCloud, Yahoo o cualquier correo: sube los mensajes o pega su contenido.">
+          <Section title="Subir o pegar correos" description="Para iCloud, Yahoo o cualquier otro correo: sube los mensajes (.eml) o pega su contenido.">
             <UploadPanel today={toISODate(today)} />
           </Section>
         </div>

@@ -40,14 +40,19 @@ export default async function RecurringPage() {
     endDate: null,
     autoCreate: true,
     isActive: true,
+    notes: null,
+    reminderDaysBefore: null,
+    isVariable: false,
+    incomeKind: null,
+    monthDays: [],
   };
 
   return (
     <>
-      <Link href="/transacciones" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Transacciones</Link>
+      <Link href="/transacciones" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Movimientos</Link>
       <PageHeader
         title="Movimientos recurrentes"
-        description="Salario, renta, suscripciones y pagos fijos. Alimentan el flujo de efectivo proyectado y los avisos de próximos pagos."
+        description="Tu nómina, otros ingresos y tus pagos fijos (renta, servicios, suscripciones). Alimentan el flujo de efectivo proyectado y los avisos de próximos pagos."
         actions={<><GenerateDueButton /><RecurringFormDialog title="Nueva regla" initial={blank} options={options} trigger={<Button><Plus /> Nueva regla</Button>} /></>}
       />
       <KpiStrip className="mb-6 lg:grid-cols-3">
@@ -78,6 +83,7 @@ export default async function RecurringPage() {
                   description: r.description, amount: r.amount.toFixed(2), type: r.type as RecurringInput["type"], categoryId: r.categoryId, subcategoryId: r.subcategoryId,
                   accountId: r.accountId, destinationAccountId: r.destinationAccountId, paymentMethod: r.paymentMethod, frequency: r.frequency,
                   startDate: toISODate(r.startDate), endDate: r.endDate ? toISODate(r.endDate) : null, autoCreate: r.autoCreate, isActive: r.isActive,
+                  notes: r.notes, reminderDaysBefore: r.reminderDaysBefore, isVariable: r.isVariable, incomeKind: (r.incomeKind as RecurringInput["incomeKind"]) ?? null, monthDays: r.monthDays,
                 };
                 return (
                   <TableRow key={r.id} className={r.isActive ? "" : "opacity-60"}>

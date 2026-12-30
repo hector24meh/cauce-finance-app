@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { consumeRateLimit } from "@/lib/auth/rate-limit";
 import { isValidISODate } from "@/lib/dates";
-import { disconnectEmail, ingestRawEmail, registerFromEmail, setMessagesStatus, syncGmail } from "@/services/email-service";
+import { disconnectEmail, ingestRawEmail, registerFromEmail, RESCAN_DAYS, setMessagesStatus, syncEmailConnection, markEmailAsDuplicate, setConnectionSyncEnabled } from "@/services/email-service";
 import { runAction } from "@/features/shared";
 import { type ActionResult, fail, fromZodError, ok } from "@/types/action";
 
@@ -70,23 +70,45 @@ export async function setEmailStatusAction(ids: string[], status: "IGNORED" | "P
   });
 }
 
-export async function syncEmailAction(connectionId: string): Promise<ActionResult> {
+const lookbackSchema = z.union([z.literal(RESCAN_DAYS[0]), z.literal(RESCAN_DAYS[1])]).optional();
+
+/** Sincroniza lo nuevo o, con `lookbackDays`, vuelve a revisar ese periodo (90 días o 1 año). */
+export async function syncEmailAction(connectionId: string, lookbackDays?: number): Promise<ActionResult> {
   return runAction("email.sync", async () => {
     const user = await requireUser();
     const rl = await consumeRateLimit(`email-sync:${user.id}`, 10, 3600);
     if (!rl.allowed) return fail("Demasiadas sincronizaciones; intenta más tarde.");
-    const c = await syncGmail(user.id, id.parse(connectionId), user.timezone);
+    const c = await syncEmailConnection(user.id, id.parse(connectionId), user.timezone, { lookbackDays: lookbackSchema.parse(lookbackDays) });
     refresh();
     return ok(undefined, `${c.scanned} correo(s) revisado(s): ${c.created} movimiento(s) nuevo(s)`);
   });
 }
 
-export async function disconnectEmailAction(connectionId: string): Promise<ActionResult> {
+export async function disconnectEmailAction(connectionId: string, deleteData = false): Promise<ActionResult> {
   return runAction("email.disconnect", async () => {
     const user = await requireUser();
-    await disconnectEmail(user.id, id.parse(connectionId));
+    const { provider, deleted } = await disconnectEmail(user.id, id.parse(connectionId), { deleteData: z.boolean().parse(deleteData) });
     refresh();
-    return ok(undefined, "Gmail desconectado y acceso revocado");
+    const removed = deleteData ? ` Se borraron ${deleted} aviso(s) descargados.` : "";
+    return ok(undefined, (provider === "OUTLOOK" ? "Outlook desconectado. Retira también el permiso en tu cuenta Microsoft." : "Gmail desconectado y acceso revocado.") + removed);
+  });
+}
+
+export async function setConnectionSyncAction(connectionId: string, enabled: boolean): Promise<ActionResult> {
+  return runAction("email.sync_toggle", async () => {
+    const user = await requireUser();
+    await setConnectionSyncEnabled(user.id, id.parse(connectionId), z.boolean().parse(enabled));
+    refresh();
+    return ok(undefined, enabled ? "Sincronización automática activada" : "Sincronización automática pausada");
+  });
+}
+
+export async function markEmailDuplicateAction(messageId: string, transactionId: string): Promise<ActionResult> {
+  return runAction("email.duplicate", async () => {
+    const user = await requireUser();
+    const linked = await markEmailAsDuplicate(user.id, id.parse(messageId), id.parse(transactionId));
+    refresh();
+    return ok(undefined, linked ? "Vinculado al movimiento existente; no se creó otro" : "Marcado como duplicado");
   });
 }
 

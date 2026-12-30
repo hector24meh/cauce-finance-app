@@ -18,6 +18,11 @@ const schema = z.object({
   // Lectura de notificaciones bancarias en Gmail (opcional).
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  // Lectura de notificaciones bancarias en Outlook / Hotmail vía Microsoft Graph (opcional).
+  MICROSOFT_CLIENT_ID: z.string().optional(),
+  MICROSOFT_CLIENT_SECRET: z.string().optional(),
+  /** "consumers" para cuentas personales (Outlook.com, Hotmail); "common" si la app acepta también cuentas de trabajo. */
+  MICROSOFT_TENANT: z.string().regex(/^[a-z0-9.-]+$/i).default("consumers"),
   /** 32 bytes en base64 para cifrar tokens de correo: openssl rand -base64 32 */
   EMAIL_TOKEN_KEY: z.string().optional(),
 });
@@ -26,3 +31,4 @@ export const env = schema.parse(process.env);
 export const isProduction = env.NODE_ENV === "production";
 
 export const gmailConfigured = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.EMAIL_TOKEN_KEY);
+export const outlookConfigured = Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.EMAIL_TOKEN_KEY);

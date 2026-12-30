@@ -33,7 +33,7 @@ const nextConfig: NextConfig = {
   // Permite builds aislados (p. ej. verificación local) sin pisar el `.next` del servidor de desarrollo.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
-  serverExternalPackages: ["@react-pdf/renderer", "@node-rs/argon2", "exceljs"],
+  serverExternalPackages: ["@react-pdf/renderer", "@node-rs/argon2", "exceljs", "tesseract.js", "@napi-rs/canvas", "sharp"],
   experimental: { serverActions: { bodySizeLimit: "6mb" } },
   async headers() {
     return [

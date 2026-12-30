@@ -281,3 +281,30 @@ export async function monthlyFlowsForAccounts(userId: string, accountIds: string
     ) e GROUP BY month ORDER BY month`;
   return rows.map((r) => ({ month: r.month, inflow: toDecimal(r.inflow), outflow: toDecimal(r.outflow) }));
 }
+
+/**
+ * Efecto de los movimientos fechados ANTES de la apertura de cada cuenta (ya incluidos en su saldo
+ * inicial). Se resta del saldo inicial para obtener el "saldo base efectivo":
+ *   saldo(t) = saldo inicial − efecto previo a la apertura + Σ efectos(fecha ≤ t)
+ */
+export async function preOpeningEffects(userId: string): Promise<Map<string, AccountBalances>> {
+  const rows = await db.$queryRaw<{ account_id: string; status: string; total: Prisma.Decimal }[]>`
+    SELECT account_id, status, SUM(v) AS total FROM (
+      SELECT t."accountId" AS account_id, t."status"::text AS status, ${ORIGIN_EFFECT} AS v
+        FROM "Transaction" t JOIN "Account" a ON a."id" = t."accountId"
+       WHERE t."userId" = ${userId} AND t."status" <> 'VOID' AND t."date" < a."openedOn"
+      UNION ALL
+      SELECT t."destinationAccountId", t."status"::text, t."amount"
+        FROM "Transaction" t JOIN "Account" a ON a."id" = t."destinationAccountId"
+       WHERE t."userId" = ${userId} AND t."status" <> 'VOID' AND t."date" < a."openedOn"
+    ) e
+    GROUP BY account_id, status`;
+  const map = new Map<string, AccountBalances>();
+  for (const r of rows) {
+    const entry = map.get(r.account_id) ?? { cleared: ZERO, pending: ZERO };
+    if (r.status === "CLEARED") entry.cleared = entry.cleared.plus(toDecimal(r.total));
+    else entry.pending = entry.pending.plus(toDecimal(r.total));
+    map.set(r.account_id, entry);
+  }
+  return map;
+}

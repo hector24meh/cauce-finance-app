@@ -41,7 +41,7 @@ function defaults(account: AccountDTO | undefined, today: string): AccountFormVa
   };
 }
 
-export function AccountFormDialog({ account, today, trigger }: { account?: AccountDTO; today: string; trigger: ReactNode }) {
+export function AccountFormDialog({ account, today, trigger, onSaved }: { account?: AccountDTO; today: string; trigger: ReactNode; onSaved?: () => void }) {
   const [open, setOpen] = useState(false);
   const { form, submit, isPending, errors } = useActionForm<AccountInput, unknown>({
     schema: accountSchema as never,
@@ -49,6 +49,7 @@ export function AccountFormDialog({ account, today, trigger }: { account?: Accou
     action: (values) => (account ? updateAccountAction(account.id, values) : createAccountAction(values)),
     onSuccess: () => {
       setOpen(false);
+      onSaved?.();
       if (!account) form.reset(defaults(undefined, today) as AccountInput);
     },
   });
@@ -105,7 +106,7 @@ export function AccountFormDialog({ account, today, trigger }: { account?: Accou
             >
               <Input id="acc-initial" inputMode="decimal" className="tabular" aria-invalid={!!errors.initialBalance} {...form.register("initialBalance")} />
             </FormRow>
-            <FormRow label="Fecha del saldo" htmlFor="acc-date" error={errors.openedOn?.message}>
+            <FormRow label="Fecha del saldo" htmlFor="acc-date" error={errors.openedOn?.message} hint="Saldo al inicio de ese día. Los movimientos anteriores se consideran ya incluidos.">
               <Input id="acc-date" type="date" {...form.register("openedOn")} />
             </FormRow>
           </div>

@@ -44,7 +44,8 @@ export async function registerFreshUser(page: Page, prefix = "e2e", options: { w
   await page.getByRole("button", { name: "Crear cuenta" }).click();
   await page.waitForURL("/verificar");
   await page.getByLabel("Código de verificación").fill(await readVerificationCode(email));
-  await page.waitForURL(options.wantsEmailSync ? /\/transacciones\/correos/ : "/");
+  // Toda cuenta nueva entra al asistente de bienvenida (el correo se conecta en uno de sus pasos).
+  await page.waitForURL(/\/bienvenida/);
   return email;
 }
 

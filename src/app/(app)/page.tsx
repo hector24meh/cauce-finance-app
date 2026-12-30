@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LayoutGrid } from "lucide-react";
+import { LayoutGrid, ListChecks } from "lucide-react";
 import { BarList } from "@/components/charts/bar-list";
 import { GlobalFilters } from "@/components/dashboard/global-filters";
 import { AvailableBalanceChart, IncomeExpenseChart, NetWorthChart } from "@/components/dashboard/lazy-charts";
@@ -7,19 +7,27 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { Kpi, KpiStrip, Section } from "@/components/shared/kpi";
 import { Money } from "@/components/shared/money";
 import { PageHeader } from "@/components/shared/page-header";
-import { NewTransactionButton } from "@/components/transactions/transaction-table";
+import Link from "next/link";
 import { ACCOUNT_TYPE_LABEL } from "@/config/labels";
 import { getUserContext } from "@/lib/auth/context";
 import { toISODate } from "@/lib/dates";
 import { formatMoney, formatPercent } from "@/lib/format";
 import { sumBy } from "@/lib/money";
 import { type PeriodParams, resolvePeriod } from "@/lib/period";
-import { getDashboard, type KpiDTO } from "@/services/dashboard-service";
+import { getDashboard, type KpiDTO, pendingWork } from "@/services/dashboard-service";
+import { PendingBanner } from "@/components/dashboard/pending-banner";
 import { getTransactionFormOptions } from "@/services/form-options-service";
 import { DashboardPlanning } from "@/components/dashboard/dashboard-planning";
 import { DashboardOutlook } from "@/components/dashboard/dashboard-outlook";
+import { InsightList, RecentActivity, SpendingHero, UpcomingPayments } from "@/components/dashboard/home-sections";
+import { upcomingObligations } from "@/services/obligations-service";
+import { getSpendingPower } from "@/services/spending-service";
+import { getInsights } from "@/services/insights-service";
+import { recentActivity } from "@/services/dashboard-service";
 
-export const metadata: Metadata = { title: "Resumen financiero" };
+const LONG_DATE = new Intl.DateTimeFormat("es-MX", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+
+export const metadata: Metadata = { title: "Inicio" };
 
 function trendOf(k: KpiDTO): "up" | "down" | "flat" {
   if (!k.delta) return "flat";
@@ -44,34 +52,72 @@ function ppChange(k: KpiDTO) {
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<PeriodParams> }) {
   const { user, today } = await getUserContext();
   const period = resolvePeriod(await searchParams, today);
-  const [data, options] = await Promise.all([getDashboard(user.id, period, today), getTransactionFormOptions(user.id)]);
+  const [data, options, pending, power, obligations, recent] = await Promise.all([
+    getDashboard(user.id, period, today),
+    getTransactionFormOptions(user.id),
+    pendingWork(user.id),
+    getSpendingPower(user.id, today),
+    upcomingObligations(user.id, today, 30),
+    recentActivity(user.id, 6),
+  ]);
+  const insights = await getInsights(user.id, today, power);
   const k = data.kpis;
   const thisYear = today.getUTCFullYear();
+  const todayISO = toISODate(today);
+  const firstName = user.name.split(/\s+/)[0];
+  const beforeKeys = new Set(power.commitments.map((c) => c.key));
+  const toRow = (o: (typeof obligations)[number]) => ({ key: o.key, title: o.title, detail: o.detail, date: toISODate(o.date), amount: o.amount.toFixed(2), href: o.href, kind: o.kind });
+  const before = obligations.filter((o) => beforeKeys.has(o.key)).map(toRow);
+  // Lo que no se paga antes de la nómina, o se carga a una tarjeta (no sale de tus cuentas hoy).
+  const after = obligations.filter((o) => !beforeKeys.has(o.key)).map(toRow);
 
   return (
     <>
       <PageHeader
-        title="Resumen financiero"
-        description={`${period.label}${period.accountId ? ` · ${data.balanceScopeLabel}` : ""} · comparado contra ${period.previousLabel}`}
-        actions={<NewTransactionButton options={options} today={toISODate(today)} />}
+        title={`Hola, ${firstName}`}
+        description={<span className="first-letter:uppercase">{LONG_DATE.format(today)}</span>}
       />
-      <GlobalFilters
-        currentYear={thisYear}
-        currentMonth={today.getUTCMonth() + 1}
-        years={Array.from({ length: 6 }, (_, i) => thisYear - 4 + i)}
-        accounts={options.accounts.map((a) => ({ value: a.id, label: a.name, color: a.color, group: ACCOUNT_TYPE_LABEL[a.type] }))}
-        categories={options.categories.filter((c) => c.kind === "EXPENSE").map((c) => ({ value: c.id, label: c.name, color: c.color }))}
-      />
+      {!user.onboardingCompletedAt && (
+        <div role="status" className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm">
+          <ListChecks className="size-4 shrink-0 text-primary" aria-hidden />
+          <p className="min-w-0 flex-1"><span className="font-medium">Tu configuración está a medias.</span> Termina de registrar tu nómina y tus pagos fijos para calcular cuánto puedes gastar.</p>
+          <Link href="/bienvenida" className="font-medium text-foreground underline underline-offset-4">Continuar configuración</Link>
+        </div>
+      )}
+      <PendingBanner {...pending} />
 
       {!data.hasData ? (
         <EmptyState
           icon={LayoutGrid}
-          title="Tu resumen aparecerá aquí"
-          description="Crea tus cuentas y registra movimientos. Todos los indicadores se calculan con tus datos reales."
-          action={<NewTransactionButton options={options} today={toISODate(today)} label="Registrar primer movimiento" />}
+          title="Empecemos por tus cuentas"
+          description="Agrega tu cuenta de nómina y tus tarjetas. Con eso Cauce calcula cuánto puedes gastar hasta tu próxima quincena."
+          action={<Link href={user.onboardingCompletedAt ? "/cuentas" : "/bienvenida"} className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">Agregar mi primera cuenta</Link>}
         />
       ) : (
         <div className="space-y-6">
+          {power.hasAccounts && <SpendingHero power={power} />}
+          <InsightList insights={insights} />
+
+          <div className="grid gap-6 xl:grid-cols-3">
+            <div data-tour="upcoming" className="min-w-0"><UpcomingPayments before={before} after={after} today={todayISO} nextPayday={power.cycle.nextPayday} /></div>
+            <DashboardPlanning userId={user.id} period={resolvePeriod({}, today)} today={today} />
+          </div>
+
+          <RecentActivity rows={recent} />
+
+          <div className="space-y-4 border-t pt-8" data-tour="analysis">
+            <div className="flex flex-col gap-1">
+              <h2 className="text-[17px] font-semibold">Análisis del periodo</h2>
+              <p className="text-sm text-muted-foreground">{`${period.label}${period.accountId ? ` · ${data.balanceScopeLabel}` : ""} · comparado contra ${period.previousLabel}`}</p>
+            </div>
+            <GlobalFilters
+              currentYear={thisYear}
+              currentMonth={today.getUTCMonth() + 1}
+              years={Array.from({ length: 6 }, (_, i) => thisYear - 4 + i)}
+              accounts={options.accounts.map((a) => ({ value: a.id, label: a.name, color: a.color, group: ACCOUNT_TYPE_LABEL[a.type] }))}
+              categories={options.categories.filter((c) => c.kind === "EXPENSE").map((c) => ({ value: c.id, label: c.name, color: c.color }))}
+            />
+          </div>
           <KpiStrip>
             <Kpi label="Ingresos" value={<Money value={k.income.value} />} change={moneyChange(k.income)} trend={trendOf(k.income)} favorable={favorable(k.income, true)} hint={k.income.interpretation} />
             <Kpi label="Gastos" value={<Money value={k.expense.value} />} change={moneyChange(k.expense)} trend={trendOf(k.expense)} favorable={favorable(k.expense, false)} hint={k.expense.interpretation} formula="Egresos − reembolsos. No incluye transferencias, pagos de tarjeta ni abonos a capital." />
@@ -112,8 +158,6 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             </Section>
             <AvailableBalanceChart series={data.balanceSeries} scope={data.balanceScopeLabel} />
           </div>
-
-          <DashboardPlanning userId={user.id} period={period} today={today} />
 
           <DashboardOutlook userId={user.id} today={today} />
 

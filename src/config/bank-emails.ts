@@ -27,3 +27,8 @@ export const BANK_SENDERS: BankSender[] = [
 export function gmailSenderQuery(): string {
   return `from:(${BANK_SENDERS.flatMap((b) => b.domains).join(" OR ")})`;
 }
+
+/** Remitentes bancarios, o correos con un XML adjunto cuyo asunto habla de nómina o CFDI (recibos de nómina). */
+export function gmailCandidateQuery(): string {
+  return `(${gmailSenderQuery()}) OR (filename:xml subject:(nomina OR nómina OR cfdi OR recibo))`;
+}

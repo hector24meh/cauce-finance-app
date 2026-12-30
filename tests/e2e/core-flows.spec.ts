@@ -36,7 +36,7 @@ test("cuentas, transacciones y dashboard con datos reales", async ({ page }) => 
 
   // Pago de la tarjeta (no debe ser gasto)
   await page.getByRole("button", { name: "Nuevo movimiento" }).click();
-  await pick(page, "Tipo de movimiento", "Pago de tarjeta");
+  await page.getByRole("radio", { name: "Pago de tarjeta" }).click();
   await page.getByLabel("Descripción").fill("Pago tarjeta");
   await page.getByLabel("Monto").fill("1500");
   await pick(page, "Cuenta de origen", "Nómina");

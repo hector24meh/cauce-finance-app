@@ -184,3 +184,15 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Modo privado: oculta montos en pantalla. Las cifras siguen disponibles al desactivarlo. */
+@layer utilities {
+  [data-privacy="on"] .tabular,
+  [data-privacy="on"] [data-sensitive],
+  [data-privacy="on"] .recharts-cartesian-axis-tick-value,
+  [data-privacy="on"] .recharts-tooltip-wrapper,
+  [data-privacy="on"] .recharts-label {
+    filter: blur(7px);
+    user-select: none;
+  }
+}

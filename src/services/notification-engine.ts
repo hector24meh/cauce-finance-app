@@ -12,8 +12,23 @@ type Generator = (ctx: { userId: string; today: Date; lead: (type: string) => nu
 /** Próximos pagos recurrentes (gastos y pagos de tarjeta programados). */
 const upcomingPayments: Generator = async ({ userId, today, lead }) => {
   const days = lead("UPCOMING_PAYMENT");
-  const items = await upcomingRecurring(userId, today, addDays(today, days));
+  const incomeDays = lead("UPCOMING_INCOME");
+  // Cada pago fijo puede tener su propia anticipación (0 = sin recordatorio).
+  const items = await upcomingRecurring(userId, today, addDays(today, Math.max(days, incomeDays, 31)));
+  for (const o of items.filter((i) => i.type === "INCOME")) {
+    if (o.date > addDays(today, incomeDays)) continue;
+    await createNotification(userId, {
+      type: "UPCOMING_INCOME",
+      severity: "INFO",
+      title: `${o.description} ${o.date.getTime() === today.getTime() ? "hoy" : `el ${formatDate(o.date)}`}`,
+      body: `Esperas ${formatMoney(o.amount, { code: true })}${o.isVariable ? " (monto estimado)" : ""}. Se registrará como pendiente hasta que confirmes que llegó.`,
+      href: "/transacciones?status=PENDING",
+      dedupeKey: `income:${o.ruleId}:${toISODate(o.date)}`,
+    });
+  }
   for (const o of items.filter((i) => i.type !== "INCOME")) {
+    const ruleDays = o.reminderDaysBefore ?? days;
+    if (ruleDays <= 0 || o.date > addDays(today, ruleDays)) continue;
     await createNotification(userId, {
       type: "UPCOMING_PAYMENT",
       severity: "INFO",

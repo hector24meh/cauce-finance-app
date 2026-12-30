@@ -1,7 +1,6 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { gmailConfigured } from "@/config/env";
 import { clientIp, createSession, destroySession, requireSession, requireUser } from "@/lib/auth/session";
 import { logger } from "@/lib/logger";
 import {
@@ -32,14 +31,17 @@ function safeNext(next: unknown): string {
 }
 
 export async function loginAction(input: unknown, next?: string): Promise<ActionResult> {
+  let destination = safeNext(next);
   const result = await guard(async () => {
     const parsed = loginSchema.safeParse(input);
     if (!parsed.success) return fromZodError(parsed.error);
     const user = await authenticate(parsed.data, await clientIp());
     await createSession(user.id);
+    // Si dejó la configuración inicial a medias, se retoma donde se quedó.
+    if (destination === "/" && user.emailVerifiedAt && !user.onboardingCompletedAt) destination = "/bienvenida";
     return ok(undefined);
   });
-  if (result.ok) redirect(safeNext(next));
+  if (result.ok) redirect(destination);
   return result;
 }
 
@@ -56,15 +58,14 @@ export async function registerAction(input: unknown): Promise<ActionResult> {
 }
 
 export async function verifyEmailAction(input: unknown): Promise<ActionResult> {
-  let destination = "/";
+  // Después de activar la cuenta empieza el asistente de configuración (incluye conectar el correo).
+  const destination = "/bienvenida";
   const result = await guard(async () => {
     const user = await requireSession();
     if (user.emailVerifiedAt) return ok(undefined);
     const parsed = verifyCodeSchema.safeParse(input);
     if (!parsed.success) return fromZodError(parsed.error);
     await verifyEmailCode(user.id, parsed.data.code);
-    // Si al registrarse pidió leer sus correos bancarios, se continúa con esa conexión.
-    if (user.wantsEmailSync) destination = gmailConfigured ? "/api/email/google/start" : "/transacciones/correos?bienvenida=1";
     return ok(undefined);
   });
   if (result.ok) redirect(destination);

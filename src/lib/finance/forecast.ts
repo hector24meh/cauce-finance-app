@@ -23,6 +23,7 @@ export interface RecurringRule {
   frequency: RecurrenceFrequency;
   startDate: Date;
   endDate?: Date | null;
+  monthDays?: number[];
 }
 
 export interface FixedEvent {

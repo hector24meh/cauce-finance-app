@@ -73,3 +73,26 @@ describe("libro mayor", () => {
     expect(s.extraordinaryIncome.toFixed(2)).toBe("15000.00");
   });
 });
+
+describe("movimientos anteriores a la apertura de la cuenta", () => {
+  const d = (s: string) => new Date(`${s}T00:00:00Z`);
+  const opened = d("2026-12-28");
+  const txs = [
+    { ...tx({ type: "EXPENSE", amount: "2500" }), date: d("2026-12-15") }, // ya incluido en el saldo inicial
+    { ...tx({ type: "INCOME", amount: "1000" }), date: d("2026-12-28") }, // el día de apertura sí cuenta
+    { ...tx({ type: "EXPENSE", amount: "300" }), date: d("2026-12-29") },
+  ];
+
+  it("no se restan dos veces del saldo actual", () => {
+    expect(computeBalance("8856.94", BANK, txs, { openedOn: opened }).toFixed(2)).toBe("9556.94");
+  });
+
+  it("reconstruyen el saldo histórico hacia atrás", () => {
+    expect(computeBalance("8856.94", BANK, txs, { openedOn: opened, asOf: d("2026-12-14") }).toFixed(2)).toBe("11356.94");
+    expect(computeBalance("8856.94", BANK, txs, { openedOn: opened, asOf: d("2026-12-27") }).toFixed(2)).toBe("8856.94");
+  });
+
+  it("siguen contando como gasto de su mes", () => {
+    expect(summarizeIncomeExpense(txs).expense.toFixed(2)).toBe("2800.00");
+  });
+});

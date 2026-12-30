@@ -30,6 +30,15 @@ model User {
   emailVerifiedAt DateTime? @db.Timestamptz(3)
   /// El usuario pidió al registrarse leer notificaciones bancarias de su correo.
   wantsEmailSync  Boolean   @default(false)
+  /// Paso del asistente de configuración inicial en el que se quedó (null = no iniciado).
+  onboardingStep        String?   @db.VarChar(20)
+  /// Respuestas del asistente que no son registros propios (cómo empezar, correo omitido, sin pagos fijos).
+  onboardingData        Json?
+  /// Fecha en que terminó (o cerró) el asistente. Null = mostrarlo al entrar.
+  onboardingCompletedAt DateTime? @db.Timestamptz(3)
+  /// Recorrido guiado: terminado o descartado. Ambos null = iniciarlo la primera vez en el inicio.
+  tourCompletedAt       DateTime? @db.Timestamptz(3)
+  tourDismissedAt       DateTime? @db.Timestamptz(3)
   createdAt       DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
 
@@ -327,6 +336,16 @@ model RecurringTransaction {
   isActive             Boolean             @default(true)
   /// Última fecha materializada; la siguiente se calcula a partir de ella.
   lastGeneratedOn      DateTime?           @db.Date
+  /// Descripción libre (p. ej. "Pago mensual del financiamiento de mi automóvil").
+  notes                String?             @db.VarChar(500)
+  /// Días de anticipación del recordatorio. Null = preferencia general; 0 = sin recordatorio.
+  reminderDaysBefore   Int?
+  /// Ingreso variable (comisiones, honorarios): el monto es un estimado.
+  isVariable           Boolean             @default(false)
+  /// Tipo de ingreso: SALARY, BONUS, COMMISSION u OTHER (sólo ingresos).
+  incomeKind           String?             @db.VarChar(20)
+  /// Quincenal con días propios (p. ej. [10, 25]; 31 = último día). Vacío = 15 y fin de mes.
+  monthDays            Int[]               @default([])
   createdAt            DateTime            @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime            @updatedAt @db.Timestamptz(3)
 
@@ -341,19 +360,33 @@ model RecurringTransaction {
 }
 
 model ImportBatch {
-  id            String   @id @default(cuid())
-  userId        String
-  accountId     String
-  fileName      String   @db.VarChar(255)
-  rowCount      Int
-  importedCount Int
-  skippedCount  Int
-  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  id                      String    @id @default(cuid())
+  userId                  String
+  accountId               String
+  fileName                String    @db.VarChar(255)
+  rowCount                Int
+  importedCount           Int
+  skippedCount            Int
+  /// SPREADSHEET (CSV/Excel) o STATEMENT (estado de cuenta en PDF).
+  kind                    String    @default("SPREADSHEET") @db.VarChar(20)
+  bank                    String?   @db.VarChar(40)
+  periodStart             DateTime? @db.Date
+  periodEnd               DateTime? @db.Date
+  /// Saldos según el banco (en tarjetas, deuda total incluyendo meses pendientes).
+  openingBalance          Decimal?  @db.Decimal(14, 2)
+  closingBalance          Decimal?  @db.Decimal(14, 2)
+  /// SHA-256 del archivo: el mismo PDF no se importa dos veces.
+  fileHash                String?   @db.Char(64)
+  /// Movimientos pendientes que este estado de cuenta confirmó (se revierten al deshacer).
+  confirmedTransactionIds String[]  @default([])
+  createdAt               DateTime  @default(now()) @db.Timestamptz(3)
 
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  account      Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      Account               @relation(fields: [accountId], references: [id], onDelete: Cascade)
   transactions Transaction[]
+  statements   CreditCardStatement[]
 
+  @@unique([userId, fileHash])
   @@index([userId, createdAt])
 }
 
@@ -442,10 +475,13 @@ model CreditCardStatement {
   /// Pago para no generar intereses.
   noInterestPayment Decimal  @db.Decimal(14, 2)
   minimumPayment    Decimal  @db.Decimal(14, 2)
+  /// Presente si los datos vienen del estado de cuenta del banco (no calculados por Cauce).
+  importBatchId     String?
   createdAt         DateTime @default(now()) @db.Timestamptz(3)
 
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  creditCard CreditCard @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditCard  CreditCard   @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  importBatch ImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
 
   @@unique([creditCardId, periodEnd])
   @@index([userId])
@@ -638,6 +674,7 @@ model FinancialScenario {
 
 enum NotificationType {
   UPCOMING_PAYMENT
+  UPCOMING_INCOME
   BUDGET_EXCEEDED
   BUDGET_THRESHOLD
   CARD_DUE
@@ -689,6 +726,7 @@ model NotificationPreference {
 
 enum EmailProvider {
   GMAIL
+  OUTLOOK
 }
 
 enum EmailConnectionStatus {
@@ -706,6 +744,8 @@ model EmailConnection {
   status                EmailConnectionStatus @default(ACTIVE)
   lastError             String?               @db.VarChar(300)
   lastSyncAt            DateTime?             @db.Timestamptz(3)
+  /// El usuario puede pausar la sincronización automática de esta cuenta sin desconectarla.
+  syncEnabled           Boolean               @default(true)
   createdAt             DateTime              @default(now()) @db.Timestamptz(3)
   updatedAt             DateTime              @updatedAt @db.Timestamptz(3)
 
@@ -717,6 +757,7 @@ model EmailConnection {
 
 enum EmailMessageSource {
   GMAIL
+  OUTLOOK
   UPLOAD
 }
 
@@ -736,6 +777,8 @@ model EmailMessage {
   source             EmailMessageSource
   /// Identificador único del correo (Message-ID o id del proveedor) para no procesarlo dos veces.
   externalId         String             @db.VarChar(300)
+  /// Cabecera Message-ID (RFC 5322): reconoce el mismo correo aunque llegue por otra vía (Outlook, Gmail o subido).
+  messageIdHeader    String?            @db.VarChar(300)
   receivedAt         DateTime           @db.Timestamptz(3)
   fromAddress        String             @db.VarChar(254)
   subject            String             @db.VarChar(300)
@@ -749,6 +792,8 @@ model EmailMessage {
   /// Banco de la contraparte, si el aviso lo menciona (p. ej. "BBVA MEXICO").
   counterpartyBank   String?            @db.VarChar(60)
   lastFour           String?            @db.Char(4)
+  /// Folio fiscal (UUID) del CFDI de nómina: el mismo recibo nunca se registra dos veces.
+  fiscalUuid         String?            @db.VarChar(36)
   snippet            String             @db.VarChar(500)
   confidence         Int                @default(0)
   suggestedAccountId String?
@@ -763,5 +808,7 @@ model EmailMessage {
   transaction      Transaction?     @relation(fields: [transactionId], references: [id], onDelete: SetNull)
 
   @@unique([userId, externalId])
+  @@unique([userId, fiscalUuid])
+  @@index([userId, messageIdHeader])
   @@index([userId, status, receivedAt])
 }
